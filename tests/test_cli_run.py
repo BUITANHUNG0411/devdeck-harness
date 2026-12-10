@@ -161,6 +161,75 @@ class CliRunTest(RepoTest):
         self.assertEqual(code, 0)
         self.assertIn("dh run: IDLE", out.getvalue())
 
+    def test_run_seeds_tasks_added_to_plan_after_first_run(self):
+        # journal already has T-1, set to a known state
+        conn = journal.connect(str(self.state / "journal.db"))
+        self.addCleanup(conn.close)
+        journal.seed(conn, {"T-1": {"id": "T-1", "title": "Task one"}})
+        conn.execute("UPDATE tasks SET status = 'DONE', title = 'Task one (old)'")
+        conn.commit()
+
+        plan = {
+            "T-1": {
+                "id": "T-1",
+                "title": "Task one",
+                "deps": [],
+                "scope": ["devdeck_harness"],
+                "gates": ["unit"],
+                "size": "small",
+                "acceptance": "acceptance/T-1.md",
+            },
+            "T-2": {
+                "id": "T-2",
+                "title": "Task two",
+                "deps": [],
+                "scope": ["devdeck_harness"],
+                "gates": ["unit"],
+                "size": "small",
+                "acceptance": "acceptance/T-1.md",
+            },
+        }
+        (self.repo / "acceptance" / "T-2.md").write_text("# T-2\n\n- item one\n")
+        plan["T-2"]["acceptance"] = "acceptance/T-2.md"
+        harness = {
+            "project": {"name": "demo"},
+            "gates": {
+                "unit": {
+                    "commands": [
+                        "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests"
+                    ],
+                    "cap_minutes": 5,
+                }
+            },
+            "chain": {"small": ["fake"], "medium": ["fake"], "large": ["fake"]},
+        }
+
+        with mock.patch("devdeck_harness.runner.Runner._loop", return_value="IDLE"):
+            run = runner.Runner(
+                self.repo,
+                self.state,
+                harness,
+                plan,
+                conn,
+                {"fake": FakeAdapter(edits={})},
+                lambda worktree, brief, changed: UNAVAILABLE_REVIEW,
+                now=lambda: datetime.datetime.now(datetime.timezone.utc),
+                sandbox_gates=False,
+                cap_s=60,
+            )
+            self.assertEqual(run.run(max_cycles=0), "IDLE")
+
+        rows = dict(conn.execute("SELECT id, title || '|' || status FROM tasks"))
+        self.assertEqual(rows["T-1"], "Task one (old)|DONE")
+        self.assertEqual(rows["T-2"], "Task two|TODO")
+
+        # a second run must not reset or duplicate rows
+        with mock.patch("devdeck_harness.runner.Runner._loop", return_value="IDLE"):
+            run.run(max_cycles=0)
+        rows = dict(conn.execute("SELECT id, title || '|' || status FROM tasks"))
+        self.assertEqual(rows["T-1"], "Task one (old)|DONE")
+        self.assertEqual(rows["T-2"], "Task two|TODO")
+
     def test_sensitive_paths_from_harness_reach_run_review(self):
         (self.repo / "harness" / "harness.toml").write_text(
             'sensitive_paths = ["harness/"]\n' + HARNESS_TOML

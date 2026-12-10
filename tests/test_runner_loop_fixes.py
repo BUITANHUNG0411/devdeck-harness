@@ -98,7 +98,7 @@ class RunnerLoopFixesTest(unittest.TestCase):
         journal.seed(self.conn, self.plan)
         self.edits = {"devdeck_harness/feature.py": "X = 1\n"}
 
-    def make_runner(self, adapter, reviewer=accept_reviewer):
+    def make_runner(self, adapter, reviewer=accept_reviewer, **kwargs):
         return runner.Runner(
             self.repo,
             self.state,
@@ -110,6 +110,7 @@ class RunnerLoopFixesTest(unittest.TestCase):
             now=lambda: datetime.datetime.now(datetime.timezone.utc),
             sandbox_gates=False,
             cap_s=60,
+            **kwargs,
         )
 
     def task_status(self):
@@ -155,6 +156,25 @@ class RunnerLoopFixesTest(unittest.TestCase):
             "SELECT value FROM meta WHERE key = 'run_status'"
         ).fetchone()
         self.assertEqual(status, ("STOPPED",))
+
+    def test_low_disk_stops_loop_before_any_attempt(self):
+        self.harness["disk"] = {"clean_gb": 10, "stop_gb": 3}
+
+        result = self.make_runner(
+            FakeAdapter(edits=self.edits), disk_free_gb=lambda: 1.0
+        ).run()
+
+        self.assertEqual(result, "PAUSE")
+        attempts = self.conn.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
+        self.assertEqual(attempts, 0)
+        rows = self.conn.execute(
+            "SELECT id, task, kind, status FROM decisions"
+        ).fetchall()
+        self.assertEqual(len(rows), 1)
+        decision_id, task, kind, status = rows[0]
+        self.assertEqual((task, kind, status), (None, "disk_low", "OPEN"))
+        self.assertTrue((self.state / "decisions" / f"{decision_id}.json").exists())
+        self.assertEqual(self.task_status(), "TODO")
 
 
 if __name__ == "__main__":

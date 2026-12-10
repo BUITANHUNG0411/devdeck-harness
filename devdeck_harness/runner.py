@@ -14,8 +14,10 @@ from pathlib import Path
 from . import adapters as adapters_module
 from . import chain
 from . import decide as decide_module
+from . import disk as disk_module
 from . import gates
 from . import integrate
+from .journal import seed
 from . import review as review_module
 from . import runner_state
 from . import scope
@@ -44,6 +46,7 @@ class Runner:
         now=None,
         sandbox_gates=True,
         cap_s=1200,
+        disk_free_gb=None,
     ):
         self.repo = Path(repo)
         self.state_dir = Path(state_dir)
@@ -56,6 +59,7 @@ class Runner:
         self.now = now or _utc_now
         self.sandbox_gates = sandbox_gates
         self.cap_s = cap_s
+        self.disk_free_gb = disk_free_gb
 
     # helpers
 
@@ -231,6 +235,8 @@ class Runner:
     def run(self, max_cycles=None):
         self._set_run_status("RUNNING")
         try:
+            # seed tasks added to the plan after the journal was first populated
+            seed(self.conn, self.plan)
             return self._loop(max_cycles)
         finally:
             self._set_run_status("STOPPED")
@@ -248,6 +254,16 @@ class Runner:
                 return "STOPPED"
             if self._settled():
                 return "IDLE"
+            guard = disk_module.disk_guard(
+                self.conn,
+                self.state_dir,
+                self.harness.get("disk", {"clean_gb": 10, "stop_gb": 3}),
+                free_gb_fn=self.disk_free_gb,
+                now=self.now(),
+            )
+            self.conn.commit()
+            if guard == "STOP":
+                return "PAUSE"
             task, adapter = self._pick()
             if task == chain.WAIT:
                 return "WAIT"
