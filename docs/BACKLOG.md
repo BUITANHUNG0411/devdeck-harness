@@ -4,7 +4,6 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 
 ## From S0 review
 - test_ssh_agent_unreachable should assert rc==2 / "Error connecting" (now passes also when agent has no identities).
-- Other /run sockets (Kerberos KCM, gssproxy, systemd varlink) reachable in sandbox; X11 abstract socket reachable (no --unshare-net; coders need network → proxy).
 - test_credential_paths_hidden does not cover .claude / .claude.json.
 
 ## From T2 review
@@ -36,11 +35,17 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 - RATE_LIMIT doubling never resets with time.
 - A worker can escape the group kill with setsid (systemd-run --scope later).
 
-## Scheduled for S2 (owner rule 2: security / loop items are fixed next, not parked)
-- Sandbox: other /run sockets reachable (Kerberos KCM, gssproxy, systemd varlink). X11 abstract socket needs --unshare-net + a proxy → owner decision if no local tool.
-- classify(): residual AUTH false positives from coder text ("returns HTTP 403 ... FAIL", line starting "Error: 403 expected", `{"status": 401} expected`).
+## Scheduled for S3 (owner rule 2)
+- SECURITY: ~/.gemini (incl. config/mcp_config.json, plugins, skills) and ~/.config/Antigravity are bound read-write into the sandbox; a coder could plant an MCP server command that later runs outside the sandbox. Make only agy's state subdirs writable. (agy is in QUOTA until ~2026-12-15: verify agy still runs when quota returns.)
+- LOOP: QUOTA / RATE_LIMIT / OUTAGE still scan long coder transcripts ("quota", "rate limit", "connection refused") → wrong cooldowns; apply the same stderr / short-stdout rule as AUTH.
 
 ## From S1 reviews (non-blocking)
 - OUTAGE on coder text "Connection refused"/"status_code 500"; QUOTA on "limit reached" (self-ending cooldowns only).
 - Missed AUTH forms: Google `"status":"UNAUTHENTICATED"`, ai-sdk `Unauthorized (statusCode: 401)` (fall to IMPL_FAIL, safe side).
 - Sandbox wrapper errors (exit 64 no .git, bwrap execvp failure) classified IMPL_FAIL; wrapper timeout exit 124 races Python cap → IMPL_FAIL not TIMEOUT.
+
+## From S2 reviews (non-blocking)
+- Coder can reach the LAN (gateway 192.168.1.1) — outbound internet is by design; consider blocking RFC1918.
+- stderr always trusted for AUTH; a CLI streaming its transcript to stderr could still mis-classify.
+- pasta present but /dev/net/tun missing → pasta's own error, not exit 70 (still fails closed).
+- PATH binds repeat in mountinfo (dedupe); `${PATH//:/ }` unquoted; test_home_has_no_host_sockets ignores rc; inbound-listener test port race.

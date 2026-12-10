@@ -64,14 +64,19 @@ _OUTAGE_RE = re.compile(
 
 
 def classify(adapter_name, exit_code, stdout, stderr, timed_out, started=True):
-    text = f"{stdout or ''}\n{stderr or ''}"
+    stdout = stdout or ""
+    stderr = stderr or ""
+    text = f"{stdout}\n{stderr}"
     if timed_out:
         return "TIMEOUT"
     if not started or exit_code in (126, 127):
         return "STARTUP"
     if exit_code == 0:
         return "OK"
-    if _AUTH_RE.search(text):
+    # A real provider auth failure is short and at startup. A coder's own transcript may
+    # mention 401/403, so only trust stdout when it is brief; stderr is always trusted.
+    auth_text = text if sum(1 for line in stdout.splitlines() if line.strip()) <= 20 else stderr
+    if _AUTH_RE.search(auth_text):
         return "AUTH"
     if _QUOTA_RE.search(text):
         return "QUOTA"

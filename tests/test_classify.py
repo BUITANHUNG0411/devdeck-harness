@@ -107,6 +107,34 @@ class ClassifyTests(unittest.TestCase):
     def test_429_too_many_requests_is_rate_limit(self):
         self.assertEqual(classify("fake", 1, "429 Too Many Requests", "", False), "RATE_LIMIT")
 
+    def test_long_transcript_auth_test_failure_is_impl_fail(self):
+        transcript = "\n".join(f"step {i} ok" for i in range(29))
+        transcript += "\ntest_admin returns HTTP 403 ... FAIL"
+        self.assertEqual(classify("fake", 1, transcript, "", False), "IMPL_FAIL")
+
+    def test_long_transcript_error_403_assertion_is_impl_fail(self):
+        transcript = "\n".join(f"step {i} ok" for i in range(29))
+        transcript += "\nError: 403 expected, got 200"
+        self.assertEqual(classify("fake", 1, transcript, "", False), "IMPL_FAIL")
+
+    def test_long_transcript_json_status_401_assertion_is_impl_fail(self):
+        transcript = "\n".join(f"step {i} ok" for i in range(29))
+        transcript += '\n{"status": 401} expected in body'
+        self.assertEqual(classify("fake", 1, transcript, "", False), "IMPL_FAIL")
+
+    def test_short_stdout_auth_failure_is_auth(self):
+        self.assertEqual(
+            classify("fake", 1, "Not logged in · Please run /login", "", False),
+            "AUTH",
+        )
+
+    def test_stderr_auth_failure_wins_over_long_stdout(self):
+        transcript = "\n".join(f"step {i} ok" for i in range(30))
+        self.assertEqual(
+            classify("fake", 1, transcript, "HTTP 401 Unauthorized", False),
+            "AUTH",
+        )
+
 
 class LaunchTests(unittest.TestCase):
     def test_missing_binary_reports_not_started(self):
