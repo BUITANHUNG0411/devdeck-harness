@@ -19,6 +19,7 @@ from . import integrate
 from . import review as review_module
 from . import runner_state
 from . import scope
+from . import secretscan
 from . import worktree as worktree_module
 from .safegit import safe_git
 
@@ -198,10 +199,26 @@ class Runner:
                 self._set_status(task, "TODO", decision_id)
             elif (kind, choice) == ("gate_blocked", "defer"):
                 self._set_status(task, "DEFERRED", decision_id)
+            elif (kind, choice) == ("provider_disabled", "allow"):
+                self._enable_providers(task, decision_id)
             self.conn.execute(
                 "UPDATE decisions SET status = 'APPLIED' WHERE id = ?", (decision_id,)
             )
         self.conn.commit()
+
+    def _enable_providers(self, task, decision_id):
+        # The provider is named in the decision id (chain._open_decision). Only that
+        # provider is re-enabled, and only while it is still disabled by AUTH/STARTUP.
+        provider = chain.provider_of_decision(decision_id)
+        if provider is None:
+            return
+        cursor = self.conn.execute(
+            "UPDATE provider_state SET last_outcome = NULL, cooldown_until = NULL"
+            " WHERE provider = ? AND last_outcome IN ('AUTH', 'STARTUP')",
+            (provider,),
+        )
+        if cursor.rowcount:
+            self._event(task, "provider_enabled", provider)
 
     # loop
 
@@ -479,6 +496,9 @@ class Runner:
             spec = self.plan[att["task"]]
             if not self._tree_unchanged(att["worktree"], att["base"], spec["scope"], att["dir"]):
                 return self._scope_close(att)
+            names = self._secret_names(att)
+            if names:
+                return self._secret_block(att, names)
             alarm = self._integrate(att)
             self._finish(att, "OK", False)
             return alarm
@@ -488,6 +508,35 @@ class Runner:
             self._finish(att, outcome, counted)
             return "WAIT"
         self._finish(att, outcome, counted)
+        return None
+
+    def _secret_names(self, att):
+        # integration refuses token-like strings and any binary patch (owner decision);
+        # the patch is taken with --binary so a binary change cannot hide from the scan
+        worktree = att["worktree"]
+        safe_git(self.repo, worktree, "add", "-N", ".", check=True, cwd=str(worktree))
+        patch = safe_git(
+            self.repo,
+            worktree,
+            "diff",
+            "--no-ext-diff",
+            "--ignore-submodules=all",
+            "--binary",
+            att["base"],
+            check=True,
+        ).stdout
+        return secretscan.find_token_like(patch)
+
+    def _secret_block(self, att, names):
+        # only pattern names go to the alarm, never the matched text
+        detail = "secret_in_diff: " + ", ".join(names)
+        self.conn.execute(
+            "INSERT INTO alarms (at, kind, task, detail) VALUES (?, 'secret_in_diff', ?, ?)",
+            (self._iso(), att["task"], detail),
+        )
+        self._event(att["task"], "alarm", detail)
+        self._set_status(att["task"], "BLOCKED", "secret in diff")
+        self._finish(att, "OK", False)
         return None
 
     def _scope_close(self, att):

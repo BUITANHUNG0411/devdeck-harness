@@ -60,3 +60,8 @@ Three lines per task: task, coder/attempts, result.
 - Coder: functions i1/i2/i4/i5 by Nemotron (beeknoee trial, split mode), i3 + wiring by claude-haiku-subagent; systemd units by Nemotron, test fixed by Haiku. Counted failures: Nemotron i1 (cap), i3 x2.
 - Reviews: Opus ACCEPT (items 1–5; 12/13 mutations caught).
 - Result: items 1–5 PASS — gate 409 tests (host), canary PASS. Item 6 (real demo run): first run → T-1 coded OK by claude-haiku, gates PASS, review UNAVAILABLE (reviewer got the coder brief, no JSON schema) → fixed (reviewer prompt + `--json-schema`, limited Opus review ACCEPT) → re-run: **T-1, T-2, T-3 DONE in 73 s** with claude-haiku (sandbox) + Sonnet reviewer (3 ACCEPT), fast-forwarded onto the demo `main`. Item 6 PASS.
+
+## Final overall review T2–T8 (MASTER RUN addition 3)
+- Opus overall review: all T2–T8 criteria PASS (15/18 mutations caught); REPAIR on 2 blocking: `dh run` integrated without secretscan (SECURITY), provider_disabled "allow" never re-enabled the provider (LOOP).
+- Repair (claude-haiku-subagent): secretscan before integrate → BLOCKED + alarm; reviewer `--setting-sources user`; re-review REPAIR (provider matched by timestamp) → R10: provider name in the decision id → limited Opus ACCEPT.
+- Result: PASS — gate 423 tests (host), canary PASS.

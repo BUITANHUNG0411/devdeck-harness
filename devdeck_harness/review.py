@@ -334,6 +334,8 @@ def run_review(
             "--permission-mode",
             "default",
             "--strict-mcp-config",
+            "--setting-sources",
+            "user",
             "--json-schema",
             json.dumps(review_json_schema()),
             "--",

@@ -107,3 +107,9 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 - test_gate_bytecode is masked when the outer gate sets PYTHONDONTWRITEBYTECODE; scope/_tree_unchanged exception paths untested.
 - Watchdog unit name skips start.sh's character filter; `dh run` started without systemd gives a false runner_inactive alarm; leftover_pids always empty in the CLI; over-cap attempts only alarm (no kill/TIMEOUT); dedup is permanent per kind+task.
 - Plan task ids not validated ('/' breaks open_decision after the DB insert); wake.py fixed temp name, corrupt wake-count.json raises; malformed hand-edited deadline makes read_answers raise.
+
+## From the final overall review (non-blocking)
+- disk_guard is never called by Runner/`dh run` (stop_gb works only as a function) — wire before pick.
+- `dh run` seeds tasks only into an empty journal; tasks added to the plan later are never seeded.
+- No runner-level test for binary/file-name secret cases; `--ignore-submodules=all` hides gitlinks from the scan (scope should refuse them); secret-blocked attempt closes as "OK" (a SECRET outcome would be clearer).
+- Docs: decision id examples (STATE_API.md, DESIGN §3.3) lack the `-<provider>` suffix of provider_disabled ids; assert provider names contain no "/".

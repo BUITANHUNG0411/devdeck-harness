@@ -68,10 +68,21 @@ def _next_decision_id(conn, now_dt):
         "SELECT id FROM decisions WHERE id LIKE ?", (prefix + "%",)
     )
     for (decision_id,) in rows:
-        tail = decision_id[len(prefix):]
-        if tail.isdigit():
-            seq = max(seq, int(tail))
+        head = decision_id[len(prefix):].split("-", 1)[0]
+        if head.isdigit():
+            seq = max(seq, int(head))
     return "{}{:03d}".format(prefix, seq + 1)
+
+
+def provider_of_decision(decision_id):
+    """Return the provider named in a provider_disabled decision id, or None.
+
+    Such ids are "D-YYYYMMDD-NNN-<provider>"; the provider may contain hyphens.
+    """
+    parts = (decision_id or "").split("-", 3)
+    if len(parts) == 4 and parts[3]:
+        return parts[3]
+    return None
 
 
 def _write_decision_file(state_dir, decision):
@@ -95,7 +106,7 @@ def _write_decision_file(state_dir, decision):
 
 
 def _open_decision(conn, task, provider, outcome, now_dt):
-    decision_id = _next_decision_id(conn, now_dt)
+    decision_id = _next_decision_id(conn, now_dt) + "-" + provider
     deadline = (now_dt + datetime.timedelta(days=2)).isoformat()
     kind = "provider_disabled"
     conn.execute(
