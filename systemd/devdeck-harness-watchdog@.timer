@@ -4,8 +4,8 @@ Description=Run the devdeck-harness watchdog every 2 minutes.
 [Timer]
 OnBootSec=2min
 OnUnitActiveSec=2min
-Unit=devdeck-harness-watchdog.service
 Persistent=true
+Unit=devdeck-harness-watchdog@%i.service
 
 [Install]
 WantedBy=timers.target
