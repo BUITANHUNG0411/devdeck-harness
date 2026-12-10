@@ -410,6 +410,14 @@ Parallel workers, GUI code, remote/cloud execution, Ollama tier, Codex adapter, 
    repository `devdeck-harness`: only inside `coder-sandbox.sh`, with no credential other than the
    Beeknoee API key (opencode `auth.json`), never for a private repository. Not part of any default
    chain until the owner decides after the trial.
+9. (2026-12-10) The coder benchmark task BENCH is cancelled: models are not benchmarked by the
+   harness. Instead (ROADMAP T19, first after the MVP, then T11): `dh setup` scans `PATH` for AI
+   CLIs and their logins, suggests the plan / review / supervisor models (supervisor = strongest
+   available) and the coder order for the user to edit into `harness.toml`; a generic adapter
+   runs any CLI declared in the toml (command + quota/auth patterns) and the reviewer is
+   configurable; ranking comes from `models.toml` (public leaderboards, updated per release) and
+   is demoted automatically from PASS/FAIL history in the journal. T11 adds
+   `dh plan approve --start`. T18 (Telegram bot) later. T1–T8 criteria are unchanged.
 
 Bootstrapping note: until `dh run` works (T7), the supervisor runs the T1–T8 loop by hand with the
 same rules: coders by decision 1 in a `bwrap` sandbox, gates = the test command, a fresh read-only

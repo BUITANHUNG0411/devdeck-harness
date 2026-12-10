@@ -84,16 +84,18 @@ Deps: T2, T7. Size: medium.
 - [ ] Supervisor wake is off by default; when enabled it calls a configured command at most `wake_per_day` times (test with a fake command).
 - [ ] Manual check recorded in the task report: a real run of the demo with `claude-haiku` or `opencode-free` reaches DONE for at least one task (or NOT RUN with the reason if quota is empty).
 
-## After the MVP (order to be decided)
+## After the MVP (order to be decided; T19 first, then T11)
 
 | # | Task | Notes |
 | --- | --- | --- |
+| T19 | `dh setup` + generic adapter: (1) scan `PATH` for AI CLIs (claude, codex, opencode, gemini, agy, kimi, aider, ollama, ...) and check each login; (2) suggest the three "brain" roles (plan, review, supervisor = the strongest model available) and the coder order; the user edits, the result is saved to `harness.toml`; (3) a generic adapter: any CLI declared in the toml (command + quota/auth error patterns), configurable reviewer; (4) ranking from `models.toml` (from public leaderboards, updated with each release) plus automatic demotion from PASS/FAIL history in the journal — no benchmark runs | Owner decision 2026-12-10 (DESIGN §11.9). First after the MVP. |
 | T9 | AGY adapter: real-run verification and quota reader (`agy usage`) | Owner decision 2 (corrected): AGY replaces Gemini CLI. |
 | T10 | Quota meters (`dh quota`, degrade to `unknown`) | DESIGN §8. |
-| T11 | Templates: `dh init` writes generic `AGENTS.md`/`CLAUDE.md` + parameter block, `.claude/rules`, reviewer agent (from claude-code-templates `code-reviewer`), supervisor skills | Unifies the three drifted DevCheck `CLAUDE.md` files. |
+| T11 | Templates: `dh init` writes generic `AGENTS.md`/`CLAUDE.md` + parameter block, `.claude/rules`, reviewer agent (from claude-code-templates `code-reviewer`), supervisor skills; `dh plan approve --start` (approve the plan and start the runner) | Unifies the three drifted DevCheck `CLAUDE.md` files. Second after the MVP (after T19). |
 | T12 | Supervisor hooks: vendor selected `claude-code-templates` security / pre-tool hooks (block `sudo`, `rm` with relative globs, force-push) | Licence MIT; review each file. |
 | T13 | Migrate DevCheck: import old `journal.db` (tasks/events) into schema v1, write DevCheck's `harness.toml` and gate sets | DevCheck becomes the first user. Only after the other session has finished. |
 | T14 | Verifier kit: shared-build helper, WebDriver helpers, podman clean-install runner | From DevCheck `tools/devdeck_verify`. |
 | T15 | Ollama tier for `small` tasks | Owner decision 1: later. |
 | T16 | Codex adapter (port `exec_codex`) | Only if Codex credits return. |
 | T17 | Two workers in parallel with disjoint scopes | Only if RAM and quota allow. |
+| T18 | Telegram bot for the owner (status, decision answers) | Later (owner decision 2026-12-10). |
