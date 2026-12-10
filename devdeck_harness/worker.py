@@ -1,24 +1,19 @@
-import subprocess
 from pathlib import Path
 
+from devdeck_harness.safegit import safe_git
 
-def _git_diff(worktree):
-    subprocess.run(
-        ["git", "-C", str(worktree), "add", "-N", "."],
-        capture_output=True,
-        text=True,
-    )
-    return subprocess.run(
-        ["git", "-C", str(worktree), "diff", "HEAD"],
-        capture_output=True,
-        text=True,
+
+def _git_diff(repo, worktree):
+    safe_git(repo, worktree, "add", "-N", ".")
+    return safe_git(
+        repo, worktree, "diff", "--no-ext-diff", "--ignore-submodules=all", "HEAD"
     ).stdout
 
 
-def run_worker(adapter, worktree, brief, cap, attempt_dir=None):
+def run_worker(adapter, repo, worktree, brief, cap, attempt_dir=None):
     worktree = Path(worktree)
     result = adapter.run(brief, worktree, cap)
-    diff_text = _git_diff(worktree)
+    diff_text = _git_diff(repo, worktree)
     if attempt_dir is not None:
         attempt_dir = Path(attempt_dir)
         attempt_dir.mkdir(parents=True, exist_ok=True)

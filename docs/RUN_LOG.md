@@ -30,3 +30,13 @@ Three lines per task: task, coder/attempts, result.
 ## S3 — cancelled by owner (2026-12-10)
 - 1 attempt started (opencode-free) and killed on owner instruction; no diff integrated, not counted.
 - Items moved to BACKLOG: .gemini/Antigravity write access → T9 (AGY); QUOTA/RATE/OUTAGE transcript scoping → T7.
+
+## T5 — Worktrees, scope check and gate runner
+- Coder: opencode-free; deepseek-v4.1-flash-free (items 1–4), then mimo-v2.6-flash-free after 2 stalls; 6 items + 1 repair = 11 attempts (splits included), 3 counted failures (STALL → TIMEOUT x3). DevCheck `writable_path` not on this machine → written from description. Supervisor fix: tasks.status column (6 lines, brief error).
+- Reviews: Opus REPAIR (diff-header scope bypass) → repair → Opus REPAIR (fake .git → runner exec; R9 stop) → T5 paused, S4 opened.
+- Result: PASS together with S4 — gate 196 tests.
+
+## S4 — Runner git never trusts the worktree (security, supervisor-scheduled per owner rule 2)
+- Coder: opencode-free mimo-v2.6-flash-free; 2 items + 1 repair = 8 attempts (splits), 2 counted failures (STALL).
+- Reviews: Opus REPAIR (nested repo filter driver → runner exec) → repair (ignore submodules, nested .git → SCOPE, override tests) → Opus ACCEPT (5/5 mutations).
+- Result: PASS — safegit.py (trusted --git-dir, overrides), tampered/nested .git → SCOPE; manual-loop scripts hardened (clone-git.sh, gate in sandbox).

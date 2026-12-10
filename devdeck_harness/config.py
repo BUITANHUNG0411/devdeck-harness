@@ -65,7 +65,26 @@ def load_harness(path):
             raise ConfigError(f"gates.{name}: cap_minutes: must be an integer")
         result[name] = {"commands": commands, "cap_minutes": cap}
 
-    return {"project": project, "gates": result, "chain": _load_chain(data)}
+    disk_raw = data.get("disk", {})
+    if not isinstance(disk_raw, dict):
+        raise ConfigError("disk: must be a table")
+    disk = {"clean_gb": 10, "stop_gb": 3}
+    for key in ("clean_gb", "stop_gb"):
+        if key not in disk_raw:
+            continue
+        value = disk_raw[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ConfigError(f"disk.{key}: must be a number")
+        disk[key] = value
+    if disk["stop_gb"] > disk["clean_gb"]:
+        raise ConfigError("disk.stop_gb: must be <= disk.clean_gb")
+
+    return {
+        "project": project,
+        "gates": result,
+        "chain": _load_chain(data),
+        "disk": disk,
+    }
 
 
 def _check_path(tid, field, value, repo_root):

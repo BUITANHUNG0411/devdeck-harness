@@ -51,3 +51,21 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 - stderr always trusted for AUTH; a CLI streaming its transcript to stderr could still mis-classify.
 - pasta present but /dev/net/tun missing → pasta's own error, not exit 70 (still fails closed).
 - PATH binds repeat in mountinfo (dedupe); `${PATH//:/ }` unquoted; test_home_has_no_host_sockets ignores rc; inbound-listener test port race.
+
+## Must before T7 wiring (from T5/S4 reviews; loop/security, owner rule 2)
+- safe_git has no timeout: a FIFO named .gitattributes/.gitignore or nested .git/HEAD hangs the runner. Add a default timeout.
+- run_worker runs _git_diff before the scope check and `add -N .` writes gitlinks into the worktree index: T7 must call check_attempt_scope first.
+- Set GIT_CONFIG_GLOBAL=/dev/null in safe_git so future lfs/filter settings in ~/.gitconfig cannot run on coder files.
+- Pass the integration SHA as `base`, not "HEAD", so coder commits are not missed.
+- Coders inside the sandbox cannot run git (worktree .git points to a hidden admin dir); coder-sandbox.sh comment still says "standalone clone".
+
+## From T5/S4 reviews (non-blocking)
+- changed_paths_from_diff/_DIFF_HEADER unused by the runner (test-only) — remove.
+- Leftover check misses processes that call setsid (cgroup / systemd-run --scope later).
+- disk_guard / pick_next do not commit decision rows (caller must commit).
+- run_gate_set ignores cap_minutes from config; cap is per command, not per set.
+- fnmatch `*` matches across `/` in scope globs.
+- Failed `git worktree add` leaves the attempt dir → retry of same n raises FileExistsError.
+- Task ids not validated for path characters (disk guard rmtree paths).
+- Ignored files are not reported by the scope check (matters if gates run in the worktree).
+- Overrides test does not check status.submoduleSummary / core.pager / prefix settings.

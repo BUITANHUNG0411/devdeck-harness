@@ -45,7 +45,7 @@ def _state(journal_conn, name):
     ).fetchone()
 
 
-COUNTED_OUTCOMES = ("IMPL_FAIL", "TIMEOUT")
+COUNTED_OUTCOMES = ("IMPL_FAIL", "TIMEOUT", "SCOPE")
 RATE_OUTCOMES = ("RATE_LIMIT", "OUTAGE")
 DISABLED_OUTCOMES = ("AUTH", "STARTUP")
 
@@ -190,9 +190,10 @@ TIER_UP_FAILURES = 2
 def _tier_up_providers(conn, task):
     if conn is None or task is None:
         return set()
+    placeholders = ", ".join("?" for _ in COUNTED_OUTCOMES)
     rows = conn.execute(
         "SELECT provider FROM attempts WHERE task = ?"
-        " AND (counted = 1 OR outcome IN (?, ?))"
+        " AND (counted = 1 OR outcome IN (" + placeholders + "))"
         " GROUP BY provider HAVING COUNT(*) >= ?",
         (task,) + COUNTED_OUTCOMES + (TIER_UP_FAILURES,),
     )
