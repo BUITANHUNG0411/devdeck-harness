@@ -1,5 +1,6 @@
 import dataclasses
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -31,25 +32,53 @@ class Result:
     tokens_in: int | None = None
     tokens_out: int | None = None
     timed_out: bool = False
+    started: bool = True
 
 
-def classify(adapter_name, exit_code, stdout, stderr, timed_out):
+# Provider auth errors only: a line starting with "error: 401", "HTTP 401", a JSON status field,
+# or fixed provider phrases. Never bare numbers in the coder's own text (AUTH disables a provider).
+_AUTH_RE = re.compile(
+    r"^\s*(?:api\s+)?error:?\s*(?:401|403)\b"
+    r"|\bhttp\s*(?:401|403)\b"
+    r"|\"(?:status|status_code|error_code)\"\s*:\s*(?:401|403)\b"
+    r"|\bauthentication_error\b|\bnot logged in\b|\binvalid api key\b|\bauth login\b",
+    re.I | re.M,
+)
+_QUOTA_RE = re.compile(
+    r"\bquota\b|\bresource_exhausted\b|\blimit reached\b",
+    re.I,
+)
+_RATE_LIMIT_RE = re.compile(
+    r"\b(?:http|status|status_code|code|error)\b\s*[:=]?\s*\b429\b"
+    r"|\b429\b\s+too many requests"
+    r"|\brate limit\b",
+    re.I,
+)
+_OUTAGE_RE = re.compile(
+    r"\b(?:http|status|status_code|code)\b\s*[:=]?\s*\b(?:500|502|503)\b"
+    r"|\b(?:500|502|503)\b\s+"
+    r"(?:service unavailable|bad gateway|internal server error|gateway timeout)"
+    r"|\boverloaded\b|\bconnection reset\b|\bconnection refused\b|\btimed out connecting\b",
+    re.I,
+)
+
+
+def classify(adapter_name, exit_code, stdout, stderr, timed_out, started=True):
     text = f"{stdout or ''}\n{stderr or ''}"
-    low = text.lower()
     if timed_out:
         return "TIMEOUT"
-    if exit_code in (126, 127) or "command not found" in low or "no such file or directory" in low:
+    if not started or exit_code in (126, 127):
         return "STARTUP"
-    if "401" in text or "403" in text or "not logged in" in low or "invalid api key" in low or "unauthorized" in low:
-        return "AUTH"
-    if "quota" in low or "resource_exhausted" in low or "limit reached" in low:
-        return "QUOTA"
-    if "429" in text or "rate limit" in low:
-        return "RATE_LIMIT"
-    if "500" in text or "502" in text or "503" in text or "overloaded" in low or "connection reset" in low or "connection refused" in low or "timed out connecting" in low:
-        return "OUTAGE"
     if exit_code == 0:
         return "OK"
+    if _AUTH_RE.search(text):
+        return "AUTH"
+    if _QUOTA_RE.search(text):
+        return "QUOTA"
+    if _RATE_LIMIT_RE.search(text):
+        return "RATE_LIMIT"
+    if _OUTAGE_RE.search(text):
+        return "OUTAGE"
     return "IMPL_FAIL"
 
 
@@ -100,6 +129,13 @@ class FakeAdapter(Adapter):
         return "OK" if exit_code == 0 else "IMPL_FAIL"
 
 
+SANDBOX_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "coder-sandbox.sh"
+
+
+def _sandbox_command(command, workdir, cap_s):
+    return [str(SANDBOX_SCRIPT), str(workdir), str(cap_s), *command]
+
+
 ENV_ALLOWLIST = ("HOME", "PATH", "LANG", "TERM")
 ENV_DENYLIST = ("GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "ANTHROPIC_API_KEY")
 
@@ -132,12 +168,13 @@ def _run_process(command, workdir, cap_s, name):
             text=True,
             start_new_session=True,
         )
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, PermissionError) as exc:
         return Result(
             outcome="STARTUP",
             exit_code=-1,
             stderr=str(exc),
             wall_s=time.monotonic() - started,
+            started=False,
         )
     try:
         stdout, stderr = proc.communicate(timeout=cap_s)
@@ -188,7 +225,8 @@ class _CliAdapter(Adapter):
         raise NotImplementedError
 
     def run(self, brief, workdir, cap_s):
-        return _run_process(self.command(brief), workdir, cap_s, self.name)
+        argv = _sandbox_command(self.command(brief), workdir, cap_s)
+        return _run_process(argv, workdir, cap_s, self.name)
 
     def classify(self, exit_code, stdout, stderr):
         return classify(self.name, exit_code, stdout, stderr, False)

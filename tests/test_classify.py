@@ -1,8 +1,9 @@
 import json
+import tempfile
 import unittest
 from pathlib import Path
 
-from devdeck_harness.adapters import classify
+from devdeck_harness.adapters import _run_process, classify
 
 FIXTURES = Path(__file__).parent / "fixtures" / "adapters"
 ADAPTERS = ("claude-haiku", "opencode-free", "agy")
@@ -43,8 +44,105 @@ class ClassifyTests(unittest.TestCase):
     def test_impl_fail(self):
         self.assertEqual(classify("fake", 1, "boom", "", False), "IMPL_FAIL")
 
+    def test_exit_zero_unauthorized_component_is_ok(self):
+        self.assertEqual(
+            classify("fake", 0, "render <Unauthorized /> component", "", False),
+            "OK",
+        )
+
+    def test_exit_zero_quota_word_in_output_is_ok(self):
+        self.assertEqual(
+            classify("fake", 0, "Implemented quota tracking in quota.py", "", False),
+            "OK",
+        )
+
+    def test_exit_zero_status_401_in_output_is_ok(self):
+        self.assertEqual(
+            classify("fake", 0, "if resp.status == 401: raise Unauthorized", "", False),
+            "OK",
+        )
+
+    def test_exit_one_unauthorized_component_is_impl_fail(self):
+        self.assertEqual(
+            classify("fake", 1, "render <Unauthorized /> component", "", False),
+            "IMPL_FAIL",
+        )
+
+    def test_large_test_count_is_not_outage(self):
+        self.assertEqual(classify("fake", 1, "Ran 500 tests", "", False), "IMPL_FAIL")
+
+    def test_startup_text_in_coder_output_is_not_startup(self):
+        self.assertEqual(
+            classify("fake", 1, "", "No such file or directory", False),
+            "IMPL_FAIL",
+        )
+
+    def test_exit_127_is_startup(self):
+        self.assertEqual(classify("fake", 127, "", "", False), "STARTUP")
+
+    def test_launch_error_is_startup(self):
+        self.assertEqual(classify("fake", 1, "", "", False, started=False), "STARTUP")
+
+    def test_http_503_is_outage(self):
+        self.assertEqual(
+            classify("fake", 1, "", "HTTP 503 Service Unavailable", False),
+            "OUTAGE",
+        )
+
+    def test_quota_exceeded(self):
+        self.assertEqual(classify("fake", 1, "", "quota exceeded", False), "QUOTA")
+
+    def test_ran_401_tests_is_not_auth(self):
+        self.assertEqual(classify("fake", 1, "Ran 401 tests", "", False), "IMPL_FAIL")
+
+    def test_403_items_processed_is_not_auth(self):
+        self.assertEqual(classify("fake", 1, "403 items processed", "", False), "IMPL_FAIL")
+
+    def test_429_lines_changed_is_not_rate_limit(self):
+        self.assertEqual(classify("fake", 1, "429 lines changed", "", False), "IMPL_FAIL")
+
+    def test_http_401_is_auth(self):
+        self.assertEqual(classify("fake", 1, "HTTP 401 Unauthorized", "", False), "AUTH")
+
+    def test_429_too_many_requests_is_rate_limit(self):
+        self.assertEqual(classify("fake", 1, "429 Too Many Requests", "", False), "RATE_LIMIT")
+
+
+class LaunchTests(unittest.TestCase):
+    def test_missing_binary_reports_not_started(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = _run_process(
+                ["/definitely/not/a/real-binary-xyz"], Path(tmp), 5, "fake"
+            )
+        self.assertFalse(result.started)
+        self.assertEqual(result.outcome, "STARTUP")
+
 
 class FixtureClassifyTests(unittest.TestCase):
+    def test_coder_text_about_auth_status_is_not_auth(self):
+        # R10 regression: AUTH disables a provider, so a failing test's message must not trigger it.
+        for text in (
+            "expected status code 401, got 200",
+            "expected status 403 but got 500",
+            "AssertionError: 403 != 200 (status code)",
+            "FAIL: test_login returns code: 401",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(classify("agy", 1, text, "", False), "IMPL_FAIL")
+
+    def test_provider_auth_error_forms_are_auth(self):
+        for text in (
+            "Error: 401 Unauthorized",
+            "HTTP 403 Forbidden",
+            '{"type":"error","error":{"type":"authentication_error"}}',
+            '{"status": 401, "message": "bad key"}',
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(classify("claude-haiku", 1, "", text, False), "AUTH")
+
+    def test_exit_zero_wins_over_auth_text(self):
+        self.assertEqual(classify("agy", 0, "HTTP 401 Unauthorized", "", False), "OK")
+
     def test_every_fixture_classifies_as_its_named_outcome(self):
         seen = {adapter: set() for adapter in ADAPTERS}
         for adapter in ADAPTERS:

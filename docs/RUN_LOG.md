@@ -16,3 +16,8 @@ Three lines per task: task, coder/attempts, result.
 - Coder: opencode-free (deepseek-v4.1-flash-free); 5 item briefs + 2 repair briefs = 7 attempts.
 - Counted failures: 2 (items 2 and 5 STALL → killed, TIMEOUT; partial diffs kept and accepted as candidates); gate PASS (103 tests).
 - Result: PASS — Opus review REPAIR (3 blocking: kill not guaranteed, 2 wait-forever loop bugs) → repair round → Opus ACCEPT (86 s, rerun per rule 3) → deep Opus ACCEPT (2m46s, 8/8 mutations caught).
+
+## S1 — Adapters only via sandbox; strict classify (security, owner task)
+- Coder: opencode-free; 3 briefs + 1 repair = 4 attempts, 0 counted failures; supervisor R10 fix (AUTH provider-forms regex + regression tests).
+- Reviews: Opus REPAIR (AUTH on coder text) → repair → Opus REPAIR same area (R9 loop check: stop) → R10 direct fix → limited Opus ACCEPT (5/5 mutation failures caught).
+- Result: PASS — gate 126 tests; residual AUTH false positives scheduled into S2.
