@@ -35,9 +35,11 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 - RATE_LIMIT doubling never resets with time.
 - A worker can escape the group kill with setsid (systemd-run --scope later).
 
-## Scheduled for S3 (owner rule 2)
-- SECURITY: ~/.gemini (incl. config/mcp_config.json, plugins, skills) and ~/.config/Antigravity are bound read-write into the sandbox; a coder could plant an MCP server command that later runs outside the sandbox. Make only agy's state subdirs writable. (agy is in QUOTA until ~2026-12-15: verify agy still runs when quota returns.)
-- LOOP: QUOTA / RATE_LIMIT / OUTAGE still scan long coder transcripts ("quota", "rate limit", "connection refused") → wrong cooldowns; apply the same stderr / short-stdout rule as AUTH.
+## For T9 — AGY (owner decision 2026-12-10: not now; AGY in QUOTA until ~2026-12-15)
+- SECURITY: ~/.gemini (config/mcp_config.json, plugins, skills, bin) and ~/.config/Antigravity are bound read-write into the sandbox; a coder could plant an MCP server/plugin that runs later outside the sandbox. Planned fix: `--overlay-src X --tmp-overlay X` for both, read-write bind only ~/.gemini/antigravity-cli; verify agy still runs.
+
+## For T7 — review (owner decision 2026-12-10)
+- LOOP: QUOTA / RATE_LIMIT / OUTAGE still scan long coder transcripts ("quota", "rate limit", "connection refused") → wrong cooldowns; apply the AUTH rule (stderr or short stdout).
 
 ## From S1 reviews (non-blocking)
 - OUTAGE on coder text "Connection refused"/"status_code 500"; QUOTA on "limit reached" (self-ending cooldowns only).

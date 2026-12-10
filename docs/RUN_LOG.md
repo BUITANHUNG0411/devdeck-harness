@@ -26,3 +26,7 @@ Three lines per task: task, coder/attempts, result.
 - Coder: opencode-free; 2 items + 1 retry + 2 repairs = 5 attempts, 1 counted failure (uid 0 inside pasta userns); supervisor R10 fix (timeout --foreground + killpg/fail-closed/inbound tests).
 - Reviews: Opus REPAIR (HOME sockets, cap regression) → repair → Opus REPAIR (killpg regression same area; R9 stop) → R10 fix → limited Opus ACCEPT (mutations caught).
 - Result: PASS — gate 141 tests; pasta netns + tmpfs /run and $HOME; .gemini write access and QUOTA/RATE/OUTAGE scoping scheduled into S3.
+
+## S3 — cancelled by owner (2026-12-10)
+- 1 attempt started (opencode-free) and killed on owner instruction; no diff integrated, not counted.
+- Items moved to BACKLOG: .gemini/Antigravity write access → T9 (AGY); QUOTA/RATE/OUTAGE transcript scoping → T7.
