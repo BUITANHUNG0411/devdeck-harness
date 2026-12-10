@@ -96,3 +96,8 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 - Reviewer/adapter exceptions end `dh run` with a traceback (recovered next run); a bad `sensitive_paths` ValueError is not caught.
 - start.sh does not loop: after IDLE/WAIT/PAUSE the runner exits; resumption after an answer or cooldown needs a restart (T8 watchdog/start).
 - OPERATIONS.md:32 says a RuntimeMaxSec-stopped attempt is "counted"; it is INTERRUPTED, not counted. Worktrees of interrupted attempts are not removed on recovery. `loop_paused` answers retry/stop are marked APPLIED but not acted on. No tests for the grant-corrected budget or the sandbox_gates default.
+
+## After T19 (owner decision 2026-12-10)
+- Automatic split mode: Haiku writes tests + signatures (one function per item, one file), a cheap
+  coder (e.g. Beeknoee Nemotron, DESIGN §11.8) writes only the bodies; 2 failures → Haiku. See
+  docs/CHEAP_MODEL_TRIAL.md.

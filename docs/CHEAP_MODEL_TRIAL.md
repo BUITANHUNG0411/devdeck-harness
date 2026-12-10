@@ -1,8 +1,8 @@
 # Cheap-model trial: Nemotron via Beeknoee (DESIGN §11.8)
 
 Model: `beeknoee/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` (opencode, inside `coder-sandbox.sh`).
-Date: 2026-12-10. Round 1 stopped on "insufficient API balance; billed per request (~5 VND)" although the
-name ends in `:free`; the owner topped up the quota and round 2 ran.
+Date: 2026-12-10. Round 1 hit a billing error (the model is billed per request although named `:free`);
+the owner topped up and round 2 ran without billing errors.
 
 ## Runs
 
@@ -23,21 +23,19 @@ No run changed a test or a file outside its scope.
 
 ## Split method (owner request)
 
-- Haiku wrote tests + signatures for 5 items in one session: **74 175 tokens**, 133 s.
-- Haiku coding whole items directly in this session: 38 000–66 000 tokens per small item
-  (e.g. S5 parts 40–48 k, T7 small parts 38–65 k).
-- Nemotron split bodies: 3 of 8 runs passed in time (i2, i4, i5); i1 passed only over the cap; i3
-  needed Haiku. Per item: 4 of 5 items ended with Nemotron code that passes (one over cap).
-- After the top-up there were no billing errors; parallel 3 sessions worked.
-- Medium repair (T7): 0/1. Whole small task: 1/1 with a weak test.
-- Cost side: Haiku tests+signatures 74 175 tokens for 5 items (~15 k per item) vs. ~38–66 k when Haiku
-  codes an item itself; Nemotron runs cost Beeknoee credit (amount not measured here).
+- Haiku wrote tests + signatures for 5 items in one session: 74 175 tokens (~15 k per item), 133 s.
+- Haiku coding a small item itself in this session: ~38–66 k tokens.
+- Round 2 (after the top-up): 4 of 5 function bodies by Nemotron pass their tests (i2, i4, i5 in
+  time; i1 over the 600 s cap); i3 failed twice and Haiku finished it. Full gate 387 tests PASS.
+- Beeknoee usage (opencode stats): 144 requests, 291 k input / 295 k output tokens. opencode has no
+  price for this provider (shows $0.00); at the quoted minimum of ~5 VND per request the trial cost
+  roughly 700–1 000 VND. The exact amount is on the Beeknoee billing page.
 
-## Conclusion
+## Conclusion (round 2)
 
-1. Splitting works for Nemotron once the item is one function with a precise test: 4/5 items done,
-   and Haiku spends ~15 k tokens per item on tests instead of ~40–60 k to code it, so it saves Claude quota.
+1. Splitting works: 4/5 function bodies PASS, and Haiku spends ~15 k tokens per item on tests and
+   signatures instead of ~40–60 k to code it — about 60–70 % fewer Haiku tokens.
 2. Nemotron is slow (2–10 min per function vs. seconds for Haiku), makes careless errors (missing
-   import, broken quoting) and fails on larger edits; keep it to split, test-first single functions.
-3. Worth it only when Claude quota is the bottleneck and Beeknoee credit is cheap; it is billed per
-   request, so it stays out of the default chain until the owner decides (review of DESIGN §11.8).
+   import, broken quoting) and fails on larger edits (T7 repair: TIMEOUT).
+3. It is billed per request. Owner decision (DESIGN §11.8): Beeknoee stays optional, small tasks on
+   this public repo only, not in the default chain; automatic split mode is in BACKLOG (after T19).

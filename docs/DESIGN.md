@@ -410,6 +410,8 @@ Parallel workers, GUI code, remote/cloud execution, Ollama tier, Codex adapter, 
    repository `devdeck-harness`: only inside `coder-sandbox.sh`, with no credential other than the
    Beeknoee API key (opencode `auth.json`), never for a private repository. Not part of any default
    chain until the owner decides after the trial.
+   Decision after the trial (2026-12-10): Beeknoee stays an optional provider, only for `small`
+   tasks on this public repository, never in the default chain (results: docs/CHEAP_MODEL_TRIAL.md).
 9. (2026-12-10) The coder benchmark task BENCH is cancelled: models are not benchmarked by the
    harness. Instead (ROADMAP T19, first after the MVP, then T11): `dh setup` scans `PATH` for AI
    CLIs and their logins, suggests the plan / review / supervisor models (supervisor = strongest
