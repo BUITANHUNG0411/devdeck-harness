@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# attempt.sh <clone> <cap-seconds> <brief-file> <log> [model]
+# Runs one coder attempt in the sandbox; kills the process group if the log stops growing for STALL seconds (default 600).
+set -u
+W=$1; CAP=$2; B=$3; LOG=$4; M=${5:-opencode/deepseek-v4.1-flash-free}; STALL=${STALL:-600}
+R=$(cd "$(dirname "$0")/.." && pwd)
+cd "$W" || exit 99
+: > "$LOG"
+setsid systemd-inhibit --what=sleep:idle --why="dh coder attempt" \
+  timeout --kill-after=30 $((CAP+60)) "$R/scripts/coder-sandbox.sh" "$W" "$CAP" \
+  opencode run --auto -m "$M" "$(cat "$B")" > "$LOG" 2>&1 &
+pid=$!; last=$(stat -c %s "$LOG"); idle=0; outcome=""
+while kill -0 $pid 2>/dev/null; do
+  sleep 10; now=$(stat -c %s "$LOG")
+  if [ "$now" = "$last" ]; then idle=$((idle+10)); else idle=0; last=$now; fi
+  if [ $idle -ge $STALL ]; then outcome=STALL; kill -TERM -- -$pid 2>/dev/null; pkill -TERM -f "opencode run --auto -m $M" 2>/dev/null; sleep 5; kill -KILL -- -$pid 2>/dev/null; break; fi
+done
+wait $pid 2>/dev/null; rc=$?
+echo "coder_rc=$rc outcome=${outcome:-exited}"
+tail -c 500 "$LOG"
+echo; echo "--- status:"; git -C "$W" status --short
+echo "--- gate:"; ( cd "$W" && PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest discover -s tests 2>&1 | grep -E "^(Ran|OK|FAILED|FAIL:|ERROR:)" )
