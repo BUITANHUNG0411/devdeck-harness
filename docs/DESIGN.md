@@ -397,6 +397,14 @@ Parallel workers, GUI code, remote/cloud execution, Ollama tier, Codex adapter, 
    if Claude quota is out, the task waits.
 5. ROADMAP T1–T8 approved; their acceptance criteria are frozen.
 6. Repository: public, `github.com/BUITANHUNG0411/devdeck-harness`, branch `main`.
+7. (2026-12-10, task S5) The `claude-haiku` coder may use the Claude login, and only that adapter:
+   `coder-sandbox.sh --claude-auth` binds `~/.claude/.credentials.json` read-only into an empty
+   throw-away `~/.claude` tmpfs (`~/.claude.json` stays hidden). Haiku gets only the tools
+   Read, Edit, Write, Glob and Grep (no Bash), `--strict-mcp-config` and `--setting-sources user`
+   (a coder-written `.claude/settings.json` must not add hooks). Integration refuses a diff whose
+   added or header lines contain a token-like string, and any binary patch
+   (`devdeck_harness/secretscan.py`). Every other coder
+   keeps all credentials hidden.
 
 Bootstrapping note: until `dh run` works (T7), the supervisor runs the T1–T8 loop by hand with the
 same rules: coders by decision 1 in a `bwrap` sandbox, gates = the test command, a fresh read-only

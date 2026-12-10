@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,7 +68,7 @@ class CoderSandboxTests(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def run_cmd(self, cmd_str, cap="30"):
+    def run_cmd(self, cmd_str, cap="30", claude_auth=False):
         env = dict(os.environ)
         env.update(
             SSH_AUTH_SOCK=f"/run/user/{UID}/ssh-agent.socket",
@@ -75,8 +76,9 @@ class CoderSandboxTests(unittest.TestCase):
             GITHUB_TOKEN="x",
             ANTHROPIC_API_KEY="x",
         )
+        flag = ["--claude-auth"] if claude_auth else []
         return subprocess.run(
-            ["bash", str(SCRIPT), str(self.worktree), cap, "sh", "-c", cmd_str],
+            ["bash", str(SCRIPT), *flag, str(self.worktree), cap, "sh", "-c", cmd_str],
             capture_output=True,
             text=True,
             timeout=60,
@@ -127,6 +129,41 @@ class CoderSandboxTests(unittest.TestCase):
             result = self.run_cmd(f"cat {shlex.quote(path)}")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, "", f"{path} not hidden")
+
+    def test_claude_auth_flag_exposes_only_credentials_file(self):
+        creds = os.path.expanduser("~/.claude/.credentials.json")
+        if not os.path.exists(creds):
+            self.skipTest("no ~/.claude/.credentials.json on this host")
+        probe_name = "dh-probe-" + uuid.uuid4().hex
+        probe_host = os.path.expanduser("~/.claude/" + probe_name)
+        try:
+            result = self.run_cmd('test -e "$HOME/.claude/.credentials.json" && echo present || echo absent')
+            self.assertEqual(result.stdout.strip(), "absent", result.stderr)
+
+            result = self.run_cmd(
+                'test -e "$HOME/.claude/.credentials.json" && echo present || echo absent',
+                claude_auth=True,
+            )
+            self.assertEqual(result.stdout.strip(), "present", result.stderr)
+
+            result = self.run_cmd(
+                '( : >> "$HOME/.claude/.credentials.json" ) 2>/dev/null && echo writable || echo readonly',
+                claude_auth=True,
+            )
+            self.assertEqual(result.stdout.strip(), "readonly", result.stderr)
+
+            result = self.run_cmd('ls -A "$HOME/.claude"', claude_auth=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), ".credentials.json", result.stdout)
+
+            result = self.run_cmd('cat "$HOME/.claude.json" 2>/dev/null | wc -c', claude_auth=True)
+            self.assertEqual(result.stdout.strip(), "0", result.stderr)
+
+            self.run_cmd(f'touch "$HOME/.claude/{probe_name}"', claude_auth=True)
+            self.assertFalse(os.path.exists(probe_host), "probe leaked to host ~/.claude")
+        finally:
+            if os.path.exists(probe_host):
+                os.remove(probe_host)
 
     def test_git_push_fails(self):
         result = self.run_cmd("GIT_TERMINAL_PROMPT=0 git push")

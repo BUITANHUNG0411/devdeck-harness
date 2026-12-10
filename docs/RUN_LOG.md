@@ -45,3 +45,8 @@ Three lines per task: task, coder/attempts, result.
 - Coder: opencode-free (deepseek/mimo) items 1–4; item 5 + repairs by claude-haiku-subagent (owner order, OpenCode free outage 2026-12-10); 2 counted failures (STALL on item 5).
 - Reviews: Opus REPAIR (decide accepted BLOCKED/NOT_RUN gates; escaping symlinks in review copy) → repair → Opus ACCEPT (87 s, rerun per rule 3) → deep Opus REPAIR (backlog id collision across rounds) → R10 fix → limited Opus ACCEPT.
 - Result: PASS — gate 229 tests (host).
+
+## S5 — claude-haiku read-only login (owner decision, DESIGN §11.7)
+- Coder: claude-haiku-subagent (OpenCode free outage); 3 items + 1 repair + 2 R10 fixes = 6 attempts, 0 counted failures.
+- Reviews: Opus REPAIR (++ lines / file names / binary patches bypass scan) → repair → Opus REPAIR (splitlines bypass; R9 stop) → R10 → limited REPAIR (universal newlines) → R10 → limited Opus ACCEPT.
+- Result: PASS — gate 250 tests (host, sandbox tests run).

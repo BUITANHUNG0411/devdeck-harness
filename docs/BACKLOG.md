@@ -81,3 +81,9 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 - `parse_review`: catch RecursionError on deeply nested JSON → UNAVAILABLE; `is_error: true` envelopes still parsed as OK.
 - `follow_ups_to_backlog`: a finding with `text: None` now raises TypeError.
 - `decide()`: R9 rows don't assert the reason, so R9 logic itself is untested; unknown verdict → REPAIR (WAIT safer).
+
+## From S5 reviews (residual risks, owner-accepted design)
+- secretscan is a regex list: base64/split/encoded tokens pass by design; Haiku's Read tool can read the credential; the sandbox network is on (needed for the API).
+- An OAuth refresh inside the sandbox may rotate the refresh token and log out the host login (write-back fails: file is read-only).
+- `\b` is Unicode-aware: a letter like "é" right before `AKIA…`/`ghp_…`/`xox…` stops the match.
+- integrate.sh: the grep pipe hides the unittest exit code (pre-existing).

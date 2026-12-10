@@ -137,8 +137,8 @@ class FakeAdapter(Adapter):
 SANDBOX_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "coder-sandbox.sh"
 
 
-def _sandbox_command(command, workdir, cap_s):
-    return [str(SANDBOX_SCRIPT), str(workdir), str(cap_s), *command]
+def _sandbox_command(command, workdir, cap_s, sandbox_flags=()):
+    return [str(SANDBOX_SCRIPT), *sandbox_flags, str(workdir), str(cap_s), *command]
 
 
 ENV_ALLOWLIST = ("HOME", "PATH", "LANG", "TERM")
@@ -219,6 +219,7 @@ def _run_process(command, workdir, cap_s, name):
 
 class _CliAdapter(Adapter):
     binary = ""
+    sandbox_flags = ()
 
     def __init__(self, which=None):
         self._which = which or shutil.which
@@ -230,7 +231,9 @@ class _CliAdapter(Adapter):
         raise NotImplementedError
 
     def run(self, brief, workdir, cap_s):
-        argv = _sandbox_command(self.command(brief), workdir, cap_s)
+        argv = _sandbox_command(
+            self.command(brief), workdir, cap_s, sandbox_flags=self.sandbox_flags
+        )
         return _run_process(argv, workdir, cap_s, self.name)
 
     def classify(self, exit_code, stdout, stderr):
@@ -240,6 +243,8 @@ class _CliAdapter(Adapter):
 class ClaudeHaikuAdapter(_CliAdapter):
     name = "claude-haiku"
     binary = "claude"
+    sandbox_flags = ("--claude-auth",)
+
     def command(self, brief):
         return [
             self.binary,
@@ -249,6 +254,11 @@ class ClaudeHaikuAdapter(_CliAdapter):
             "haiku",
             "--permission-mode",
             "acceptEdits",
+            "--tools",
+            "Read,Edit,Write,Glob,Grep",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "user",
         ]
 
 

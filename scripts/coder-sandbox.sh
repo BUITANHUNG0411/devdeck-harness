@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Run a coder CLI in a bwrap sandbox (DESIGN §4.1, R15a).
-# Usage: coder-sandbox.sh <worktree> <cap-seconds> <command> [args...]
+# Usage: coder-sandbox.sh [--claude-auth] <worktree> <cap-seconds> <command> [args...]
 # - the host is read-only; only <worktree> and the coder's own state dirs are writable
 # - credential dirs (~/.ssh, gh, gnupg, claude, keyrings) are hidden behind empty tmpfs
+# - --claude-auth (claude-haiku coder only): expose ~/.claude/.credentials.json read-only
 # - stdin is /dev/null, the environment is scrubbed, the whole process tree dies at the cap
 set -euo pipefail
-[ $# -ge 3 ] || { echo "usage: $0 <worktree> <cap-seconds> <command> [args...]" >&2; exit 64; }
+claude_auth=0
+if [ "${1:-}" = "--claude-auth" ]; then claude_auth=1; shift; fi
+[ $# -ge 3 ] || { echo "usage: $0 [--claude-auth] <worktree> <cap-seconds> <command> [args...]" >&2; exit 64; }
 wt=$(realpath "$1"); cap=$2; shift 2
 [ -d "$wt/.git" ] || [ -f "$wt/.git" ] || { echo "not a git worktree: $wt" >&2; exit 64; }
 
@@ -63,6 +66,10 @@ done
 for f in .claude.json .git-credentials .netrc .config/git/credentials; do
   [ -e "$HOME/$f" ] && args+=(--ro-bind /dev/null "$HOME/$f")
 done
+# Owner decision: only the claude-haiku coder gets the Claude login, read-only, as the one file in the ~/.claude tmpfs.
+if [ "$claude_auth" = 1 ] && [ -e "$HOME/.claude/.credentials.json" ]; then
+  args+=(--ro-bind "$HOME/.claude/.credentials.json" "$HOME/.claude/.credentials.json")
+fi
 # Nothing new may appear under $HOME: only the worktree and state binds stay writable.
 args+=(--remount-ro "$HOME")
 # Use a standalone clone (git clone --local, origin removed) as <worktree>, not a linked worktree.

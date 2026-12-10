@@ -35,21 +35,42 @@ class SandboxArgvTests(unittest.TestCase):
     def test_every_real_adapter_launches_through_the_sandbox_script(self):
         for name, binary in REAL.items():
             with self.subTest(adapter=name):
+                offset = len(registry()[name].sandbox_flags)
                 argv = self._run(name, cap_s=7)
                 script = argv[0]
                 self.assertTrue(os.path.isabs(script), script)
                 self.assertTrue(script.endswith("scripts/coder-sandbox.sh"), script)
                 self.assertTrue(Path(script).is_file(), script)
-                self.assertEqual(argv[1], str(self.workdir))
-                self.assertEqual(argv[2], "7")
-                self.assertEqual(argv[3], binary)
+                self.assertEqual(argv[1 + offset], str(self.workdir))
+                self.assertEqual(argv[2 + offset], "7")
+                self.assertEqual(argv[3 + offset], binary)
 
     def test_cli_arguments_follow_the_sandbox_prefix(self):
         for name in REAL:
             with self.subTest(adapter=name):
                 adapter = registry()[name]
+                offset = len(adapter.sandbox_flags)
                 argv = self._run(name)
-                self.assertEqual(argv[4:], adapter.command("brief")[1:])
+                self.assertEqual(argv[4 + offset :], adapter.command("brief")[1:])
+
+    def test_only_claude_haiku_gets_claude_auth_right_after_the_script(self):
+        for name in REAL:
+            with self.subTest(adapter=name):
+                argv = self._run(name)
+                if name == "claude-haiku":
+                    self.assertEqual(argv[1], "--claude-auth")
+                else:
+                    self.assertNotIn("--claude-auth", argv)
+
+    def test_claude_haiku_tool_allowlist_has_no_bash(self):
+        command = registry()["claude-haiku"].command("brief")
+        idx = command.index("--tools")
+        self.assertEqual(command[idx + 1], "Read,Edit,Write,Glob,Grep")
+        self.assertIn("--strict-mcp-config", command)
+        idx = command.index("--setting-sources")
+        self.assertEqual(command[idx + 1], "user")
+        argv = self._run("claude-haiku")
+        self.assertFalse(any("Bash" in arg for arg in argv), argv)
 
 
 class SourceScanTests(unittest.TestCase):
