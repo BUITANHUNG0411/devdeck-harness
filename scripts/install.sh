@@ -19,6 +19,12 @@ if [ $# -lt 1 ]; then
 fi
 
 DH_REPO="$(realpath -m "$1")"
+case "$DH_REPO" in
+    *[!A-Za-z0-9\ _./-]*)
+        echo "Đường dẫn dự án có ký tự không hỗ trợ" >&2
+        exit 64
+        ;;
+esac
 DH_BIN="$ROOT/bin/dh"
 
 if [ ! -f "$DH_REPO/harness/harness.toml" ]; then

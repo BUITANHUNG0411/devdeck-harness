@@ -34,31 +34,27 @@ journalctl --user -u dh-run-<name>
 
 ## Watchdog (systemd user timer)
 
-The watchdog checks the runner every 2 minutes (`devdeck-harness-watchdog.timer`). The harness never installs it. The owner runs these commands once, from the repo root:
+The watchdog checks one product project every 2 minutes (template unit `devdeck-harness-watchdog@NAME.timer`; NAME is the project folder name with every character outside `A-Za-z0-9_-` replaced by `-`). The harness never installs it. The owner runs one command, from this repo's root:
 
 ```
-mkdir -p ~/.config/systemd/user
-cp systemd/devdeck-harness-watchdog.service systemd/devdeck-harness-watchdog.timer ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now devdeck-harness-watchdog.timer
+scripts/install.sh /path/to/project
 ```
+
+The project must contain `harness/harness.toml`. The script links `dh` into `~/.local/bin`, writes `~/.config/devdeck-harness/NAME.env` (DH_REPO, DH_BIN), copies the units to `~/.config/systemd/user/`, enables the timer and runs one check. It is safe to run twice. Without an argument it only installs `dh` and prints instructions.
 
 Check it:
 
 ```
-systemctl --user list-timers devdeck-harness-watchdog.timer
-journalctl --user -u devdeck-harness-watchdog.service
+systemctl --user list-timers 'devdeck-harness-watchdog@*'
+journalctl --user -u devdeck-harness-watchdog@NAME.service
 ```
 
 Remove it:
 
 ```
-systemctl --user disable --now devdeck-harness-watchdog.timer
-rm ~/.config/systemd/user/devdeck-harness-watchdog.service ~/.config/systemd/user/devdeck-harness-watchdog.timer
-systemctl --user daemon-reload
+systemctl --user disable --now devdeck-harness-watchdog@NAME.timer
+rm ~/.config/devdeck-harness/NAME.env
 ```
-
-The service runs `dh --repo ~/Github_Project/devdeck-harness watchdog --once`, so the repo must be at that path.
 
 ## Hướng dẫn cho chủ dự án (tiếng Việt)
 
@@ -88,11 +84,7 @@ The service runs `dh --repo ~/Github_Project/devdeck-harness watchdog --once`, s
 
 **Bật bộ giám sát tự động (làm một lần, harness không tự làm)**
 
-1. Mở Terminal, đứng trong thư mục dự án `devdeck-harness`.
-2. Gõ lần lượt từng dòng:
-   `mkdir -p ~/.config/systemd/user`
-   `cp systemd/devdeck-harness-watchdog.service systemd/devdeck-harness-watchdog.timer ~/.config/systemd/user/`
-   `systemctl --user daemon-reload`
-   `systemctl --user enable --now devdeck-harness-watchdog.timer`
-3. Kiểm tra: `systemctl --user list-timers devdeck-harness-watchdog.timer`. Xem nhật ký: `journalctl --user -u devdeck-harness-watchdog.service`.
-4. Muốn tắt hẳn: `systemctl --user disable --now devdeck-harness-watchdog.timer`, rồi xóa hai file `devdeck-harness-watchdog.service` và `devdeck-harness-watchdog.timer` trong `~/.config/systemd/user/`, rồi gõ `systemctl --user daemon-reload`.
+1. Mở Terminal, đứng trong thư mục `devdeck-harness`.
+2. Gõ một lệnh: `scripts/install.sh <đường dẫn dự án>` (dự án phải có file `harness/harness.toml`).
+3. Kiểm tra: `systemctl --user list-timers 'devdeck-harness-watchdog@*'`.
+4. Muốn tắt: `systemctl --user disable --now devdeck-harness-watchdog@<TÊN>.timer`, rồi xoá `~/.config/devdeck-harness/<TÊN>.env`. TÊN là tên thư mục dự án, ký tự ngoài `A-Za-z0-9_-` đổi thành `-` (xem bằng lệnh ở bước 3).

@@ -63,7 +63,9 @@ class TestSystemdUnits(unittest.TestCase):
 
     def test_operations_doc_has_timer_enable_command(self):
         text = OPERATIONS.read_text(encoding="utf-8")
-        self.assertIn('systemctl --user enable --now devdeck-harness-watchdog.timer', text)
+        self.assertIn("scripts/install.sh", text)
+        self.assertIn("devdeck-harness-watchdog@", text)
+        self.assertNotIn("devdeck-harness-watchdog.timer", text)
 
 
 class TestInstallSh(unittest.TestCase):
@@ -136,6 +138,65 @@ class TestInstallSh(unittest.TestCase):
                 "--user enable --now devdeck-harness-watchdog@my-project.timer",
                 calls,
             )
+
+    def assert_rejected_before_any_env_file(self, td, proj, result, home):
+        self.assertEqual(result.returncode, 64, result.stdout + result.stderr)
+        self.assertIn("Đường dẫn dự án có ký tự không hỗ trợ", result.stdout + result.stderr)
+        envdir = home / ".config" / "devdeck-harness"
+        env_files = list(envdir.glob("*")) if envdir.exists() else []
+        self.assertEqual(env_files, [])
+
+    def test_dir_with_newline_rejected_before_writing(self):
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td) / "bad\nname"
+            (proj / "harness").mkdir(parents=True)
+            (proj / "harness" / "harness.toml").write_text("", encoding="utf-8")
+            result, home, _log = self.run_install(td, str(proj))
+            self.assert_rejected_before_any_env_file(td, proj, result, home)
+
+    def test_dir_with_single_quote_rejected_before_writing(self):
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td) / "bad'name"
+            (proj / "harness").mkdir(parents=True)
+            (proj / "harness" / "harness.toml").write_text("", encoding="utf-8")
+            result, home, _log = self.run_install(td, str(proj))
+            self.assert_rejected_before_any_env_file(td, proj, result, home)
+
+    def test_dir_with_double_quote_rejected_before_writing(self):
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td) / 'bad"name'
+            (proj / "harness").mkdir(parents=True)
+            (proj / "harness" / "harness.toml").write_text("", encoding="utf-8")
+            result, home, _log = self.run_install(td, str(proj))
+            self.assert_rejected_before_any_env_file(td, proj, result, home)
+
+    def test_dir_with_backslash_rejected_before_writing(self):
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td) / "bad\\name"
+            (proj / "harness").mkdir(parents=True)
+            (proj / "harness" / "harness.toml").write_text("", encoding="utf-8")
+            result, home, _log = self.run_install(td, str(proj))
+            self.assert_rejected_before_any_env_file(td, proj, result, home)
+
+    def test_dir_with_dollar_paren_rejected_before_writing(self):
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td) / "$(x)"
+            (proj / "harness").mkdir(parents=True)
+            (proj / "harness" / "harness.toml").write_text("", encoding="utf-8")
+            result, home, _log = self.run_install(td, str(proj))
+            self.assert_rejected_before_any_env_file(td, proj, result, home)
+
+    def test_dir_with_space_allowed(self):
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td) / "my proj"
+            (proj / "harness").mkdir(parents=True)
+            (proj / "harness" / "harness.toml").write_text("", encoding="utf-8")
+            result, home, log = self.run_install(td, str(proj))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            env_file = home / ".config" / "devdeck-harness" / "my-proj.env"
+            self.assertTrue(env_file.exists())
+            env_text = env_file.read_text(encoding="utf-8")
+            self.assertIn(f"DH_REPO={proj}", env_text)
 
 
 if __name__ == '__main__':

@@ -116,3 +116,7 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 
 ## Must fix before installing the watchdog (found 2026-12-10)
 - `systemd/devdeck-harness-watchdog.service` runs `dh --repo ~/Github_Project/devdeck-harness watchdog --once`, but the harness repo has no `harness/harness.toml` → rc=1 every 2 min. The unit needs the PRODUCT project path (e.g. a template unit `devdeck-harness-watchdog@.service` or an EnvironmentFile with DH_REPO); install script must take the project path.
+
+## From the install.sh reviews (non-blocking)
+- install.sh: refuse a project path ending in a space (systemd trims env values → timer would fail); NAME collisions (`a.b` vs `a-b`) silently overwrite the env file; no cleanup trap for the temp env file; error message should list allowed characters.
+- ROADMAP.md / DESIGN.md still name the old non-template watchdog units.
