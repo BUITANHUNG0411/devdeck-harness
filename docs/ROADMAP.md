@@ -1,7 +1,6 @@
 # devdeck-harness — Roadmap
 
-Status: draft for owner approval, 2026-12-10. Acceptance criteria are **frozen** once the owner
-approves this file: a review may block only on a listed item, a named regression or a security issue
+Status: T1–T8 approved by the owner 2026-12-10; their acceptance criteria are **frozen**: a review may block only on a listed item, a named regression or a security issue
 (DESIGN R11). Changing an item needs an owner decision.
 
 ## Rules for every task
@@ -38,7 +37,7 @@ Deps: T1. Size: medium.
 
 ### T3 — Worker adapters and failure classifier
 Deps: T1. Size: medium.
-- [ ] `Adapter` interface as DESIGN §4.1; adapters `fake`, `claude-haiku`, `opencode-free`; `gemini` present but `available()` false when the binary is missing.
+- [ ] `Adapter` interface as DESIGN §4.1; adapters `fake`, `claude-haiku`, `opencode-free`; `agy` present, `available()` false when the binary is missing.
 - [ ] Every adapter runs with `stdin=/dev/null`, inside its worktree, with an environment that contains no `GH_TOKEN`, `GITHUB_TOKEN`, `SSH_AUTH_SOCK` or `ANTHROPIC_API_KEY` (test inspects the env passed to `subprocess`).
 - [ ] `classify()` maps recorded fixtures to `OK, IMPL_FAIL, QUOTA, RATE_LIMIT, OUTAGE, AUTH, STARTUP, TIMEOUT`; at least one fixture per outcome per real adapter (fixtures may be hand-written from documented error text; mark them so).
 - [ ] An adapter never reports a diff; the runner takes `git diff` from the worktree (test: worker claims a change it did not make → no diff → `IMPL_FAIL`).
@@ -89,12 +88,12 @@ Deps: T2, T7. Size: medium.
 
 | # | Task | Notes |
 | --- | --- | --- |
-| T9 | Gemini CLI adapter | Needs owner decision 2 (install + Google login). |
+| T9 | AGY adapter: real-run verification and quota reader (`agy usage`) | Owner decision 2 (corrected): AGY replaces Gemini CLI. |
 | T10 | Quota meters (`dh quota`, degrade to `unknown`) | DESIGN §8. |
 | T11 | Templates: `dh init` writes generic `AGENTS.md`/`CLAUDE.md` + parameter block, `.claude/rules`, reviewer agent (from claude-code-templates `code-reviewer`), supervisor skills | Unifies the three drifted DevCheck `CLAUDE.md` files. |
 | T12 | Supervisor hooks: vendor selected `claude-code-templates` security / pre-tool hooks (block `sudo`, `rm` with relative globs, force-push) | Licence MIT; review each file. |
 | T13 | Migrate DevCheck: import old `journal.db` (tasks/events) into schema v1, write DevCheck's `harness.toml` and gate sets | DevCheck becomes the first user. Only after the other session has finished. |
 | T14 | Verifier kit: shared-build helper, WebDriver helpers, podman clean-install runner | From DevCheck `tools/devdeck_verify`. |
-| T15 | Ollama tier for `small` tasks | Needs owner decision (install, ~5–10 GB of models, CPU speed). |
+| T15 | Ollama tier for `small` tasks | Owner decision 1: later. |
 | T16 | Codex adapter (port `exec_codex`) | Only if Codex credits return. |
 | T17 | Two workers in parallel with disjoint scopes | Only if RAM and quota allow. |
