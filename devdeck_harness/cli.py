@@ -1,8 +1,13 @@
 import argparse
+import datetime
+import fcntl
+import json
 import os
+import sqlite3
 import sys
 
 from .config import ConfigError, load_harness, load_plan, plan_digest
+from .journal import SCHEMA_VERSION, connect, snapshot
 
 COMMANDS = {
     "init": "create the harness directory",
@@ -111,6 +116,204 @@ def _run(args):
     return 2
 
 
+class _Refused(Exception):
+    pass
+
+
+def _now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def _admin_state(args):
+    if args.state_dir:
+        return os.path.expanduser(args.state_dir)
+    return _state_dir(args, load_harness(_harness_path(args.repo)))
+
+
+def _lock(state):
+    fd = os.open(os.path.join(state, "lock"), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _unlock(fd):
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def _backup(conn, state):
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime(
+        "%Y%m%dT%H%M%S%fZ"
+    )
+    target = os.path.join(state, f"journal-backup-{stamp}.db")
+    dest = sqlite3.connect(target)
+    try:
+        conn.backup(dest)
+    finally:
+        dest.close()
+
+
+def _require_task(conn, task):
+    if conn.execute("SELECT 1 FROM tasks WHERE id = ?", (task,)).fetchone() is None:
+        raise _Refused(f"unknown task {task}")
+
+
+def _event(conn, task, kind, detail):
+    conn.execute(
+        "INSERT INTO events (actor, task, kind, detail) VALUES (?, ?, ?, ?)",
+        ("supervisor", task, kind, detail),
+    )
+
+
+def _grant(conn, args):
+    _require_task(conn, args.task)
+    if conn.execute(
+        "SELECT 1 FROM events WHERE task = ? AND kind = 'grant'", (args.task,)
+    ).fetchone():
+        raise _Refused(f"task {args.task} was already granted")
+    budget = conn.execute(
+        "SELECT attempt_budget FROM tasks WHERE id = ?", (args.task,)
+    ).fetchone()[0]
+    conn.execute(
+        "UPDATE tasks SET attempt_budget = attempt_budget + 1, updated_at = ?"
+        " WHERE id = ?",
+        (_now(), args.task),
+    )
+    _event(conn, args.task, "grant", f"attempt budget {budget} -> {budget + 1}")
+
+
+def _accept(conn, args):
+    _require_task(conn, args.task)
+    latest = conn.execute(
+        "SELECT gate_runs.result FROM gate_runs"
+        " JOIN attempts ON gate_runs.attempt = attempts.id"
+        " WHERE attempts.task = ? ORDER BY gate_runs.id DESC LIMIT 1",
+        (args.task,),
+    ).fetchone()
+    if latest is None or latest[0] != "PASS":
+        raise _Refused("accept refused: latest gate run is not PASS")
+    conn.execute(
+        "UPDATE tasks SET status = 'DONE', evidence = ?, updated_at = ?"
+        " WHERE id = ?",
+        (args.evidence, _now(), args.task),
+    )
+    _event(conn, args.task, "accept", args.evidence)
+
+
+def _block(conn, args):
+    _require_task(conn, args.task)
+    conn.execute(
+        "UPDATE tasks SET status = 'BLOCKED', blocked_reason = ?, updated_at = ?"
+        " WHERE id = ?",
+        (args.reason, _now(), args.task),
+    )
+    _event(conn, args.task, "block", args.reason)
+
+
+def _note(conn, args):
+    _require_task(conn, args.task)
+    _event(conn, args.task, "note", args.text)
+
+
+def _requeue(conn, args):
+    _require_task(conn, args.task)
+    if args.candidate is None:
+        conn.execute(
+            "UPDATE tasks SET status = 'TODO', blocked_reason = NULL,"
+            " decision_id = NULL, updated_at = ? WHERE id = ?",
+            (_now(), args.task),
+        )
+    else:
+        conn.execute(
+            "UPDATE tasks SET status = 'TODO', candidate = ?, blocked_reason = NULL,"
+            " decision_id = NULL, updated_at = ? WHERE id = ?",
+            (args.candidate, _now(), args.task),
+        )
+    _event(conn, args.task, "requeue", args.candidate or "requeued")
+
+
+def _print_status(data):
+    print(f"schema version {data['schema_version']}")
+    if not data["tasks"]:
+        print("tasks: none")
+    else:
+        print("tasks:")
+        for task in data["tasks"]:
+            print(
+                f"  {task['id']}  {task['status']}  {task['title']}"
+                f"  ({task['attempts_counted']}/{task['attempt_budget']} counted)"
+            )
+            for attempt in task["attempts"]:
+                print(
+                    f"    attempt {attempt['n']}: role={attempt['role']}"
+                    f" provider={attempt['provider']} model={attempt['model']}"
+                    f" outcome={attempt['outcome']}"
+                    f" counted={attempt['counted']}"
+                )
+    if not data["decisions"]:
+        print("open decisions: none")
+    else:
+        print("open decisions:")
+        for decision in data["decisions"]:
+            print(
+                f"  {decision['id']}  task={decision['task']}"
+                f"  kind={decision['kind']}"
+            )
+
+
+def _status(args):
+    try:
+        state = _admin_state(args)
+    except (ConfigError, OSError) as exc:
+        return _fail(exc)
+    path = os.path.join(state, "journal.db")
+    if os.path.exists(path):
+        conn = connect(path)
+        try:
+            data = snapshot(conn)
+        finally:
+            conn.close()
+    else:
+        data = {"schema_version": SCHEMA_VERSION, "tasks": [], "decisions": []}
+    if args.json:
+        print(json.dumps(data, sort_keys=True, indent=2))
+    else:
+        _print_status(data)
+    return 0
+
+
+def _admin(args, action):
+    try:
+        state = _admin_state(args)
+    except (ConfigError, OSError) as exc:
+        return _fail(exc)
+    os.makedirs(state, exist_ok=True)
+    fd = _lock(state)
+    if fd is None:
+        return _fail("state directory is locked")
+    conn = None
+    try:
+        conn = connect(os.path.join(state, "journal.db"))
+        _backup(conn, state)
+        try:
+            action(conn, args)
+        except _Refused as exc:
+            conn.rollback()
+            return _fail(exc)
+        conn.commit()
+        return 0
+    finally:
+        if conn is not None:
+            conn.close()
+        _unlock(fd)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="dh")
     parser.add_argument("--repo", default=os.getcwd(), help="repository path")
@@ -132,6 +335,26 @@ def main(argv=None):
         sub.set_defaults(handler=handler)
 
     subs.choices["run"].set_defaults(handler=_run)
+
+    subs.choices["status"].add_argument(
+        "--json", action="store_true", help="print stable JSON"
+    )
+    subs.choices["status"].set_defaults(handler=_status)
+
+    subs.choices["grant"].add_argument("task")
+    subs.choices["grant"].set_defaults(handler=lambda a: _admin(a, _grant))
+    subs.choices["accept"].add_argument("task")
+    subs.choices["accept"].add_argument("--evidence", required=True)
+    subs.choices["accept"].set_defaults(handler=lambda a: _admin(a, _accept))
+    subs.choices["block"].add_argument("task")
+    subs.choices["block"].add_argument("--reason", required=True)
+    subs.choices["block"].set_defaults(handler=lambda a: _admin(a, _block))
+    subs.choices["note"].add_argument("task")
+    subs.choices["note"].add_argument("text")
+    subs.choices["note"].set_defaults(handler=lambda a: _admin(a, _note))
+    subs.choices["requeue"].add_argument("task")
+    subs.choices["requeue"].add_argument("--candidate")
+    subs.choices["requeue"].set_defaults(handler=lambda a: _admin(a, _requeue))
 
     args = parser.parse_args(argv)
     handler = getattr(args, "handler", None)
