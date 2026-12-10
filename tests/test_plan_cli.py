@@ -60,7 +60,7 @@ class PlanCliTests(unittest.TestCase):
         code, _, _ = self._run("plan", "approve")
         self.assertEqual(code, 0)
         code, _, _ = self._run("run")
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 1)  # approved plan passes the check; temp dir is not a git repo -> clean error
 
     def test_run_after_plan_change(self):
         self.assertEqual(self._run("plan", "approve")[0], 0)

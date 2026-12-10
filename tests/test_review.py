@@ -50,7 +50,9 @@ class ReviewTests(unittest.TestCase):
             os.path.realpath(cwd), os.path.realpath(self.worktree)
         )
         self.assertEqual(argv[0], "claude")
-        self.assertEqual(argv[argv.index("-p") + 1], "review this")
+        self.assertIn("-p", argv)
+        self.assertEqual(argv[-2], "--")
+        self.assertEqual(argv[-1], "review this")
         self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
         self.assertEqual(argv[argv.index("--output-format") + 1], "json")
         self.assertEqual(

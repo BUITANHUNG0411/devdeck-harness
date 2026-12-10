@@ -67,7 +67,13 @@ def safe_git(repo, worktree, *args, **kwargs):
         "status.submoduleSummary=false",
         *args,
     ]
-    env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
+    env = dict(
+        os.environ,
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL="/dev/null",
+        GIT_TERMINAL_PROMPT="0",
+    )
+    kwargs.setdefault("timeout", 60)
     kwargs.setdefault("stdin", subprocess.DEVNULL)
     kwargs.setdefault("capture_output", True)
     kwargs.setdefault("text", True)

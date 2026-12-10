@@ -249,10 +249,11 @@ def run_review(
         )
         _drop_escaping_symlinks(copy)
         _set_writable(copy, writable=False)
+        # flags first, then "--", then the brief as the final element, so a brief that
+        # starts with "-" can never be parsed as a CLI flag
         argv = [
             "claude",
             "-p",
-            brief,
             "--model",
             choose_reviewer_model(changed_paths, sensitive_paths),
             "--output-format",
@@ -261,6 +262,11 @@ def run_review(
             ALLOWED_TOOLS,
             "--disallowedTools",
             DISALLOWED_TOOLS,
+            "--permission-mode",
+            "default",
+            "--strict-mcp-config",
+            "--",
+            brief,
         ]
         exit_code, stdout, stderr = runner(argv, copy, cap_s)
         if exit_code != 0:

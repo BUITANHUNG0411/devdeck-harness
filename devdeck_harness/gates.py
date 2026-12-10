@@ -1,10 +1,17 @@
 import os
+import shlex
 import signal
 import subprocess
 import time
 from pathlib import Path
 
 from .adapters import _signal_group
+
+
+def _wrap_command(command, wrapper):
+    if not wrapper:
+        return command
+    return shlex.join(list(wrapper)) + " sh -c " + shlex.quote(command)
 
 
 def _reap_leftovers(proc, log_path):
@@ -68,7 +75,9 @@ def _run_one(command, cwd, cap_s, log_path):
     return result, time.monotonic() - started
 
 
-def run_gate_set(conn, attempt_id, gate_set_name, gates_cfg, cwd, log_dir, cap_s):
+def run_gate_set(
+    conn, attempt_id, gate_set_name, gates_cfg, cwd, log_dir, cap_s, wrapper=None
+):
     commands = gates_cfg[gate_set_name]["commands"]
     log_dir = Path(log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -82,7 +91,7 @@ def run_gate_set(conn, attempt_id, gate_set_name, gates_cfg, cwd, log_dir, cap_s
             stored_log = None
         else:
             result, seconds = _run_one(
-                command, cwd, cap_s, log_path
+                _wrap_command(command, wrapper), cwd, cap_s, log_path
             )
             stored_log = str(log_path)
             if result != "PASS":

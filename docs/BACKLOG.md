@@ -87,3 +87,12 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 - An OAuth refresh inside the sandbox may rotate the refresh token and log out the host login (write-back fails: file is read-only).
 - `\b` is Unicode-aware: a letter like "é" right before `AKIA…`/`ghp_…`/`xox…` stops the match.
 - integrate.sh: the grep pipe hides the unittest exit code (pre-existing).
+
+## From T7 reviews
+- Fix in T8 (LOOP, owner rule 2): a coder/gate that overwrites the worktree `.git` file makes `_finish` crash on `worktree remove` before the outcome is saved → crash loop on every restart. Save first; fall back to prune + rm.
+- Fix in T8 (LOOP, owner rule 2): gates writing `__pycache__` in a project without a matching `.gitignore` make every task fail as SCOPE (examples/demo has none; canary adds one). Run gates with PYTHONDONTWRITEBYTECODE=1 and/or add `.gitignore` to the demo.
+- No test for the pre-integrate tree check (a reviewer editing the tree); `_scope_close` does not record which paths broke scope; saved diff lacks `--binary`.
+- `loop_paused` decision never closed when a task becomes runnable; decision files written before commit; no events row for provider-state changes; leftover process-group members not killed after a normal worker exit.
+- Reviewer/adapter exceptions end `dh run` with a traceback (recovered next run); a bad `sensitive_paths` ValueError is not caught.
+- start.sh does not loop: after IDLE/WAIT/PAUSE the runner exits; resumption after an answer or cooldown needs a restart (T8 watchdog/start).
+- OPERATIONS.md:32 says a RuntimeMaxSec-stopped attempt is "counted"; it is INTERRUPTED, not counted. Worktrees of interrupted attempts are not removed on recovery. `loop_paused` answers retry/stop are marked APPLIED but not acted on. No tests for the grant-corrected budget or the sandbox_gates default.

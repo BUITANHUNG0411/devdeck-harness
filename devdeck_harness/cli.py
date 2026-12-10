@@ -4,10 +4,16 @@ import fcntl
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 
+from .canary import run_canary
 from .config import ConfigError, load_harness, load_plan, plan_digest
-from .journal import SCHEMA_VERSION, connect, snapshot
+from . import adapters as adapters_module
+from . import review as review_module
+from .journal import SCHEMA_VERSION, connect, seed, snapshot
+from .runner import Runner
+from .runner_state import request_stop
 
 COMMANDS = {
     "init": "create the harness directory",
@@ -112,8 +118,65 @@ def _run(args):
             file=sys.stderr,
         )
         return 3
-    print("dh run: not implemented", file=sys.stderr)
-    return 2
+    state = _state_dir(args, harness)
+    try:
+        plan = load_plan(_plan_path(args.repo), harness, args.repo)
+    except (ConfigError, OSError) as exc:
+        return _fail(exc)
+    os.makedirs(state, exist_ok=True)
+    fd = _lock(state)
+    if fd is None:
+        print("dh run: another runner holds the lock", file=sys.stderr)
+        return 4
+    conn = None
+    try:
+        conn = connect(os.path.join(state, "journal.db"))
+        if conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0:
+            seed(conn, plan)
+        runner = Runner(
+            args.repo,
+            state,
+            harness,
+            plan,
+            conn,
+            adapters_module.registry(),
+            _reviewer(args.repo, harness),
+        )
+        result = runner.run()
+    except (subprocess.CalledProcessError, OSError, sqlite3.Error, ConfigError) as exc:
+        return _fail(f"run: {exc}")
+    finally:
+        if conn is not None:
+            conn.close()
+        _unlock(fd)
+    print(f"dh run: {result}")
+    return 5 if result == "ALARM" else 0
+
+
+def _reviewer(repo, harness):
+    sensitive = review_module.load_sensitive_paths(_harness_path(repo))
+
+    def reviewer(worktree, brief, changed):
+        return review_module.run_review(
+            worktree,
+            "PASS",
+            brief,
+            1800,
+            changed_paths=changed,
+            sensitive_paths=sensitive,
+        )
+
+    return reviewer
+
+
+def _stop(args):
+    try:
+        harness = _load(args.repo)
+    except (ConfigError, OSError) as exc:
+        return _fail(exc)
+    request_stop(_state_dir(args, harness))
+    print("stop requested")
+    return 0
 
 
 class _Refused(Exception):
@@ -335,6 +398,8 @@ def main(argv=None):
         sub.set_defaults(handler=handler)
 
     subs.choices["run"].set_defaults(handler=_run)
+    subs.choices["stop"].set_defaults(handler=_stop)
+    subs.choices["canary"].set_defaults(handler=lambda args: run_canary())
 
     subs.choices["status"].add_argument(
         "--json", action="store_true", help="print stable JSON"

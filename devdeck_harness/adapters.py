@@ -73,16 +73,18 @@ def classify(adapter_name, exit_code, stdout, stderr, timed_out, started=True):
         return "STARTUP"
     if exit_code == 0:
         return "OK"
-    # A real provider auth failure is short and at startup. A coder's own transcript may
-    # mention 401/403, so only trust stdout when it is brief; stderr is always trusted.
-    auth_text = text if sum(1 for line in stdout.splitlines() if line.strip()) <= 20 else stderr
-    if _AUTH_RE.search(auth_text):
+    # A real provider failure is short and at startup. A coder's own transcript may mention
+    # 401/403, quota, rate limit or connection refused while working, so only trust stdout
+    # when it is brief; stderr is always trusted. The same scope applies to every provider class.
+    short_stdout = sum(1 for line in stdout.splitlines() if line.strip()) <= 20
+    scoped_text = text if short_stdout else stderr
+    if _AUTH_RE.search(scoped_text):
         return "AUTH"
-    if _QUOTA_RE.search(text):
+    if _QUOTA_RE.search(scoped_text):
         return "QUOTA"
-    if _RATE_LIMIT_RE.search(text):
+    if _RATE_LIMIT_RE.search(scoped_text):
         return "RATE_LIMIT"
-    if _OUTAGE_RE.search(text):
+    if _OUTAGE_RE.search(scoped_text):
         return "OUTAGE"
     return "IMPL_FAIL"
 

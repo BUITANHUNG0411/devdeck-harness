@@ -50,3 +50,8 @@ Three lines per task: task, coder/attempts, result.
 - Coder: claude-haiku-subagent (OpenCode free outage); 3 items + 1 repair + 2 R10 fixes = 6 attempts, 0 counted failures.
 - Reviews: Opus REPAIR (++ lines / file names / binary patches bypass scan) → repair → Opus REPAIR (splitlines bypass; R9 stop) → R10 → limited REPAIR (universal newlines) → R10 → limited Opus ACCEPT.
 - Result: PASS — gate 250 tests (host, sandbox tests run).
+
+## T7 — Runner loop, integration and unattended start
+- Coder: claude-haiku-subagent (OpenCode free outage) in 10 small briefs; repair round 1 by Nemotron (beeknoee, owner trial) = TIMEOUT at 30 min, broke 8 tests → counted, diff kept, redone by Haiku. 1 counted failure.
+- Reviews: Opus REPAIR (gate-run code wrote out of scope → integrated) → repair (re-check scope + diff after gates and before integrate) → Opus ACCEPT (all 5 items, canary PASS).
+- Result: PASS — gate 305 tests (host); `dh canary` exit 0.
