@@ -18,5 +18,5 @@ done
 wait $pid 2>/dev/null; rc=$?
 echo "coder_rc=$rc outcome=${outcome:-exited}"
 tail -c 500 "$LOG"
-echo; echo "--- status:"; git -C "$W" status --short
-echo "--- gate:"; ( cd "$W" && PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest discover -s tests 2>&1 | grep -E "^(Ran|OK|FAILED|FAIL:|ERROR:)" )
+echo; echo "--- status:"; "$R/scripts/clone-git.sh" "$W" status --short
+echo "--- gate (in sandbox):"; ( "$R/scripts/coder-sandbox.sh" "$W" 600 env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests 2>&1 | grep -E "^(Ran|OK|FAILED|FAIL:|ERROR:)" )
