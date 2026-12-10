@@ -40,3 +40,8 @@ Three lines per task: task, coder/attempts, result.
 - Coder: opencode-free mimo-v2.6-flash-free; 2 items + 1 repair = 8 attempts (splits), 2 counted failures (STALL).
 - Reviews: Opus REPAIR (nested repo filter driver → runner exec) → repair (ignore submodules, nested .git → SCOPE, override tests) → Opus ACCEPT (5/5 mutations).
 - Result: PASS — safegit.py (trusted --git-dir, overrides), tampered/nested .git → SCOPE; manual-loop scripts hardened (clone-git.sh, gate in sandbox).
+
+## T6 — Reviewer and acceptance rules
+- Coder: opencode-free (deepseek/mimo) items 1–4; item 5 + repairs by claude-haiku-subagent (owner order, OpenCode free outage 2026-12-10); 2 counted failures (STALL on item 5).
+- Reviews: Opus REPAIR (decide accepted BLOCKED/NOT_RUN gates; escaping symlinks in review copy) → repair → Opus ACCEPT (87 s, rerun per rule 3) → deep Opus REPAIR (backlog id collision across rounds) → R10 fix → limited Opus ACCEPT.
+- Result: PASS — gate 229 tests (host).

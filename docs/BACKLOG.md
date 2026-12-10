@@ -59,6 +59,11 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 - Pass the integration SHA as `base`, not "HEAD", so coder commits are not missed.
 - Coders inside the sandbox cannot run git (worktree .git points to a hidden admin dir); coder-sandbox.sh comment still says "standalone clone".
 
+- From T6 reviews: `decide()` R9 area check reads `area`, findings carry `file` — map in T7 or the R9 same-area rule never fires.
+- From T6 reviews: T7 must pass `decide()` the verdict from `apply_acceptance` (not the raw reviewer verdict) and reset the verdict each attempt (stale UNAVAILABLE + failing gates → WAIT).
+- From T6 reviews: `_safe_env` may strip what `claude -p` needs to log in → every real review UNAVAILABLE → task waits forever; check when wiring the reviewer (T7/T8).
+- From T6 reviews: pass the review brief via stdin or after `--` (a brief starting with `-` becomes a flag); add `--permission-mode default` and `--strict-mcp-config` to the reviewer argv.
+
 ## From T5/S4 reviews (non-blocking)
 - changed_paths_from_diff/_DIFF_HEADER unused by the runner (test-only) — remove.
 - Leftover check misses processes that call setsid (cgroup / systemd-run --scope later).
@@ -69,3 +74,10 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 - Task ids not validated for path characters (disk guard rmtree paths).
 - Ignored files are not reported by the scope check (matters if gates run in the worktree).
 - Overrides test does not check status.submoduleSummary / core.pager / prefix settings.
+
+## From T6 reviews (non-blocking)
+- `run_review`: a FIFO/special file in the worktree makes `copytree` raise instead of returning UNAVAILABLE.
+- `_cites_acceptance`: substring match is loose ("1" matches "AC-10"); prefer exact/ID match (errs toward blocking).
+- `parse_review`: catch RecursionError on deeply nested JSON → UNAVAILABLE; `is_error: true` envelopes still parsed as OK.
+- `follow_ups_to_backlog`: a finding with `text: None` now raises TypeError.
+- `decide()`: R9 rows don't assert the reason, so R9 logic itself is untested; unknown verdict → REPAIR (WAIT safer).
