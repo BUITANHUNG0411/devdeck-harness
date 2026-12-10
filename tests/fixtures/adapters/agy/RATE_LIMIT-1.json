@@ -1,0 +1,7 @@
+{
+  "exit_code": 3,
+  "stdout": "",
+  "stderr": "error: 429 Too Many Requests: rate limit exceeded for model gemini-2.5-pro. Please retry after 20s.",
+  "timed_out": false,
+  "source": "hand-written from documented error text"
+}

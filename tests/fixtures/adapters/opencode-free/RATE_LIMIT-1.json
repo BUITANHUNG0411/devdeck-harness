@@ -1,0 +1,7 @@
+{
+  "exit_code": 1,
+  "stdout": "",
+  "stderr": "error: 429 Too Many Requests\nrate limit exceeded, retry after 30s",
+  "timed_out": false,
+  "source": "hand-written from documented error text"
+}

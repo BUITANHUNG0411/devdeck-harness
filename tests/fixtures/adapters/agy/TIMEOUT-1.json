@@ -1,0 +1,7 @@
+{
+  "exit_code": -1,
+  "stdout": "Connecting to model gemini-2.5-pro...\nWaiting for response",
+  "stderr": "",
+  "timed_out": true,
+  "source": "hand-written from documented error text"
+}

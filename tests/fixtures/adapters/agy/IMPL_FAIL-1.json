@@ -1,0 +1,7 @@
+{
+  "exit_code": 3,
+  "stdout": "{\"status\":\"error\",\"error\":\"failed to apply edit: target file not found in worktree\"}",
+  "stderr": "error: failed to apply edit: target file not found in worktree",
+  "timed_out": false,
+  "source": "hand-written from documented error text"
+}

@@ -1,0 +1,7 @@
+{
+  "exit_code": 0,
+  "stdout": "{\"status\":\"success\",\"result\":\"Applied the edit and ran tests.\",\"usage\":{\"input_tokens\":1234,\"output_tokens\":567}}",
+  "stderr": "",
+  "timed_out": false,
+  "source": "hand-written from documented error text"
+}

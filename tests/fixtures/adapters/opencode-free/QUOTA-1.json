@@ -1,0 +1,7 @@
+{
+  "exit_code": 1,
+  "stdout": "",
+  "stderr": "Error: Free usage limit reached for this model. Please try again later.",
+  "timed_out": false,
+  "source": "hand-written from documented error text"
+}

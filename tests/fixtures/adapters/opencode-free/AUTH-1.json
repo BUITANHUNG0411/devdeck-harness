@@ -1,0 +1,7 @@
+{
+  "exit_code": 1,
+  "stdout": "",
+  "stderr": "Error: unauthorized - please run `opencode auth login`",
+  "timed_out": false,
+  "source": "hand-written from documented error text"
+}

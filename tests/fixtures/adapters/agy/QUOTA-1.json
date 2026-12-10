@@ -1,0 +1,7 @@
+{
+  "exit_code": 1,
+  "stdout": "",
+  "stderr": "error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 118h50m8s.\nAGY_ERROR: {\"short_error\":\"RESOURCE_EXHAUSTED (code 429): Individual quota reached.\",\"status\":\"RESOURCE_EXHAUSTED\",\"error_code\":429,\"retryable\":true}",
+  "timed_out": false,
+  "source": "recorded 2026-12-10"
+}

@@ -1,0 +1,7 @@
+{
+  "exit_code": 127,
+  "stdout": "",
+  "stderr": "bash: opencode: command not found",
+  "timed_out": false,
+  "source": "hand-written from documented error text"
+}

@@ -17,3 +17,10 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 
 ## Run environment
 - claude-haiku cannot run inside coder-sandbox (Claude credentials hidden). Needs an owner decision if Haiku should be a usable fallback.
+
+## From T3 review
+- SECURITY (must before T4/T7 wiring): real adapters run auto-approve modes via plain subprocess, not inside scripts/coder-sandbox.sh.
+- classify() substring matching too loose ("Ran 500 tests" → OUTAGE; coder's "No such file or directory" → STARTUP disables provider). Use anchored/word-boundary patterns.
+- subprocess timeout kills only the direct child, not the process group (T4 scope).
+- claude-haiku lacks --allowedTools/--output-format json; agy lacks --print-timeout/--output-format json (vs DESIGN §4.1 sketches).
+- Result.transcript and token counts never filled; worker.py ignores `git add -N` return code.

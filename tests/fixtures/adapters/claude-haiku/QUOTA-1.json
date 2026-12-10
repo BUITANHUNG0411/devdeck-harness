@@ -1,0 +1,7 @@
+{
+  "exit_code": 1,
+  "stdout": "Claude AI usage limit reached. Your limit will reset at 3pm.",
+  "stderr": "",
+  "timed_out": false,
+  "source": "hand-written from documented error text"
+}

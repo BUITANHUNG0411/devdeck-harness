@@ -1,0 +1,7 @@
+{
+  "exit_code": 1,
+  "stdout": "Not logged in · Please run /login",
+  "stderr": "",
+  "timed_out": false,
+  "source": "recorded 2026-12-10"
+}

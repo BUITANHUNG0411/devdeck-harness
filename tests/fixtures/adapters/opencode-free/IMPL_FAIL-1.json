@@ -1,0 +1,7 @@
+{
+  "exit_code": 1,
+  "stdout": "The requested change could not be applied.",
+  "stderr": "error: patch failed: src/app.py: unsupported operation at line 42",
+  "timed_out": false,
+  "source": "hand-written from documented error text"
+}

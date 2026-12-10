@@ -1,0 +1,7 @@
+{
+  "exit_code": 3,
+  "stdout": "",
+  "stderr": "error: upstream 503 Service Unavailable: backend overloaded, please retry shortly",
+  "timed_out": false,
+  "source": "hand-written from documented error text"
+}

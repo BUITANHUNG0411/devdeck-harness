@@ -1,0 +1,7 @@
+{
+  "exit_code": -1,
+  "stdout": "Reading repository files...\nLoading model opencode/deepseek-v4.1-flash-free",
+  "stderr": "",
+  "timed_out": true,
+  "source": "hand-written from documented error text"
+}

@@ -1,0 +1,7 @@
+{
+  "exit_code": 1,
+  "stdout": "",
+  "stderr": "Error: 502 Bad Gateway - provider upstream unavailable",
+  "timed_out": false,
+  "source": "hand-written from documented error text"
+}

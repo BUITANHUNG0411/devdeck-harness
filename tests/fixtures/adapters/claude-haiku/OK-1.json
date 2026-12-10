@@ -1,0 +1,7 @@
+{
+  "exit_code": 0,
+  "stdout": "Implemented the requested change in src/app.py.\nRan the test suite: 12 tests pass.",
+  "stderr": "",
+  "timed_out": false,
+  "source": "hand-written from documented error text"
+}

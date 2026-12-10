@@ -1,0 +1,7 @@
+{
+  "exit_code": -1,
+  "stdout": "Analyzing repository...\nReading src/app.py",
+  "stderr": "",
+  "timed_out": true,
+  "source": "hand-written from documented error text"
+}

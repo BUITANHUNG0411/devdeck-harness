@@ -1,0 +1,7 @@
+{
+  "exit_code": 1,
+  "stdout": "",
+  "stderr": "Error: 503 Service Unavailable - upstream connect error or disconnect/reset before headers",
+  "timed_out": false,
+  "source": "hand-written from documented error text"
+}

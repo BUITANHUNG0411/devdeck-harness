@@ -1,0 +1,7 @@
+{
+  "exit_code": 1,
+  "stdout": "I could not complete the edit because the target function was not where the brief said.",
+  "stderr": "Error: unable to apply patch to src/app.py",
+  "timed_out": false,
+  "source": "hand-written from documented error text"
+}
