@@ -405,6 +405,11 @@ Parallel workers, GUI code, remote/cloud execution, Ollama tier, Codex adapter, 
    added or header lines contain a token-like string, and any binary patch
    (`devdeck_harness/secretscan.py`). Every other coder
    keeps all credentials hidden.
+8. (2026-12-10, temporary exception to R5, review after the trial) Beeknoee (an API reseller,
+   `beeknoee/...` models in opencode) may be used ONLY to trial cheap models on this public
+   repository `devdeck-harness`: only inside `coder-sandbox.sh`, with no credential other than the
+   Beeknoee API key (opencode `auth.json`), never for a private repository. Not part of any default
+   chain until the owner decides after the trial.
 
 Bootstrapping note: until `dh run` works (T7), the supervisor runs the T1–T8 loop by hand with the
 same rules: coders by decision 1 in a `bwrap` sandbox, gates = the test command, a fresh read-only
