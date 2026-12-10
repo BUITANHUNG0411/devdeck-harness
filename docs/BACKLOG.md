@@ -24,3 +24,16 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 - subprocess timeout kills only the direct child, not the process group (T4 scope).
 - claude-haiku lacks --allowedTools/--output-format json; agy lacks --print-timeout/--output-format json (vs DESIGN §4.1 sketches).
 - Result.transcript and token counts never filled; worker.py ignores `git add -N` return code.
+
+## Constraints T7 must honour (from T4 review; not optional)
+- Pass a timezone-aware `now` to chain functions (naive local time is read as UTC).
+- Do not increment `attempts_counted` again: record_outcome already does; tier-up reads the attempts table.
+- record_outcome/pick_next do not commit and write no events row: T7 must commit and write one events row per change; write decision file after commit.
+- Close the `loop_paused` decision when a task becomes runnable again.
+- Kill leftover process-group members after a worker exits normally (T5/T7 leftover-process check).
+
+## From T4 review (non-blocking)
+- Pause decision text says "có nhà cung cấp khả dụng" — wrong when providers are disabled.
+- AUTH recorded twice opens two provider_disabled decisions; no alarm row on AUTH/STARTUP.
+- RATE_LIMIT doubling never resets with time.
+- A worker can escape the group kill with setsid (systemd-run --scope later).

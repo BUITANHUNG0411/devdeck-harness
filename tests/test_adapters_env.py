@@ -17,22 +17,27 @@ class AdapterEnvTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.workdir = Path(self._tmp.name)
 
+    def _fake_proc(self):
+        proc = mock.Mock(returncode=0)
+        proc.communicate.return_value = ("", "")
+        return proc
+
     def test_run_isolation_for_each_adapter(self):
         secrets = {name: "secret-value" for name in SECRETS}
-        proc = mock.Mock(returncode=0, stdout="", stderr="")
         for name in REAL:
             with self.subTest(adapter=name):
                 adapter = registry()[name]
                 with mock.patch.dict(os.environ, secrets):
                     with mock.patch(
-                        "devdeck_harness.adapters.subprocess.run",
-                        return_value=proc,
-                    ) as run:
+                        "devdeck_harness.adapters.subprocess.Popen",
+                        return_value=self._fake_proc(),
+                    ) as popen:
                         adapter.run("brief", self.workdir, cap_s=5)
-                run.assert_called_once()
-                args, kwargs = run.call_args
+                popen.assert_called_once()
+                args, kwargs = popen.call_args
                 self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
                 self.assertEqual(kwargs["cwd"], self.workdir)
+                self.assertTrue(kwargs["start_new_session"])
                 env = kwargs["env"]
                 for secret in SECRETS:
                     self.assertNotIn(secret, env)
@@ -43,11 +48,11 @@ class AdapterEnvTests(unittest.TestCase):
             {"HOME": "/home/x", "PATH": "/usr/bin", "LANG": "C.UTF-8", "TERM": "xterm"},
         ):
             with mock.patch(
-                "devdeck_harness.adapters.subprocess.run",
-                return_value=mock.Mock(returncode=0, stdout="", stderr=""),
-            ) as run:
+                "devdeck_harness.adapters.subprocess.Popen",
+                return_value=self._fake_proc(),
+            ) as popen:
                 registry()["agy"].run("brief", self.workdir, cap_s=5)
-        env = run.call_args.kwargs["env"]
+        env = popen.call_args.kwargs["env"]
         for name in ("HOME", "PATH", "LANG", "TERM"):
             self.assertIn(name, env)
 

@@ -1,6 +1,7 @@
 import dataclasses
 import os
 import shutil
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -29,6 +30,7 @@ class Result:
     transcript: str | None = None
     tokens_in: int | None = None
     tokens_out: int | None = None
+    timed_out: bool = False
 
 
 def classify(adapter_name, exit_code, stdout, stderr, timed_out):
@@ -67,18 +69,21 @@ class Adapter:
 class FakeAdapter(Adapter):
     name = "fake"
 
-    def __init__(self, stdout="", stderr="", exit_code=0, edits=None, outcome=None):
+    def __init__(self, stdout="", stderr="", exit_code=0, edits=None, outcome=None, command=None):
         self.stdout = stdout
         self.stderr = stderr
         self.exit_code = exit_code
         self.edits = edits or {}
         self._outcome = outcome
+        self.command = command
 
     def available(self) -> bool:
         return True
 
     def run(self, brief, workdir, cap_s):
         workdir = Path(workdir)
+        if self.command is not None:
+            return _run_process(self.command, workdir, cap_s, self.name)
         for rel, content in self.edits.items():
             target = workdir / rel
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -107,6 +112,69 @@ def _safe_env(environ=None):
     return env
 
 
+def _signal_group(pid, sig):
+    try:
+        os.killpg(pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _run_process(command, workdir, cap_s, name):
+    started = time.monotonic()
+    try:
+        proc = subprocess.Popen(
+            command,
+            cwd=workdir,
+            stdin=subprocess.DEVNULL,
+            env=_safe_env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+    except FileNotFoundError as exc:
+        return Result(
+            outcome="STARTUP",
+            exit_code=-1,
+            stderr=str(exc),
+            wall_s=time.monotonic() - started,
+        )
+    try:
+        stdout, stderr = proc.communicate(timeout=cap_s)
+    except subprocess.TimeoutExpired:
+        _signal_group(proc.pid, signal.SIGTERM)
+        drained = True
+        try:
+            stdout, stderr = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            drained = False
+        _signal_group(proc.pid, signal.SIGKILL)
+        if not drained:
+            try:
+                stdout, stderr = proc.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
+                stdout, stderr = "", ""
+        return Result(
+            outcome="TIMEOUT",
+            exit_code=-1,
+            stdout=_text(stdout),
+            stderr=_text(stderr),
+            wall_s=time.monotonic() - started,
+            timed_out=True,
+        )
+    return Result(
+        outcome=classify(name, proc.returncode, stdout, stderr, False),
+        exit_code=proc.returncode,
+        stdout=_text(stdout),
+        stderr=_text(stderr),
+        wall_s=time.monotonic() - started,
+    )
+
+
 class _CliAdapter(Adapter):
     binary = ""
 
@@ -120,39 +188,7 @@ class _CliAdapter(Adapter):
         raise NotImplementedError
 
     def run(self, brief, workdir, cap_s):
-        started = time.monotonic()
-        try:
-            proc = subprocess.run(
-                self.command(brief),
-                cwd=workdir,
-                stdin=subprocess.DEVNULL,
-                env=_safe_env(),
-                capture_output=True,
-                text=True,
-                timeout=cap_s,
-            )
-        except subprocess.TimeoutExpired as exc:
-            return Result(
-                outcome="TIMEOUT",
-                exit_code=-1,
-                stdout=_text(exc.stdout),
-                stderr=_text(exc.stderr),
-                wall_s=time.monotonic() - started,
-            )
-        except FileNotFoundError as exc:
-            return Result(
-                outcome="STARTUP",
-                exit_code=-1,
-                stderr=str(exc),
-                wall_s=time.monotonic() - started,
-            )
-        return Result(
-            outcome=self.classify(proc.returncode, proc.stdout, proc.stderr),
-            exit_code=proc.returncode,
-            stdout=proc.stdout,
-            stderr=proc.stderr,
-            wall_s=time.monotonic() - started,
-        )
+        return _run_process(self.command(brief), workdir, cap_s, self.name)
 
     def classify(self, exit_code, stdout, stderr):
         return classify(self.name, exit_code, stdout, stderr, False)

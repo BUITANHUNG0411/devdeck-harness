@@ -2,9 +2,37 @@ import hashlib
 import tomllib
 from pathlib import Path
 
+from .chain import DEFAULT_CHAINS, PROVIDERS, SIZES
+
 
 class ConfigError(ValueError):
     pass
+
+
+def _load_chain(data):
+    raw = data.get("chain")
+    chain = {size: list(DEFAULT_CHAINS[size]) for size in SIZES}
+    if raw is None:
+        return chain
+    if not isinstance(raw, dict):
+        raise ConfigError("chain: must be a table")
+    for size, providers in raw.items():
+        field = f"chain.{size}"
+        if size not in SIZES:
+            raise ConfigError(f"{field}: unknown task size")
+        if (
+            not isinstance(providers, list)
+            or not providers
+            or not all(isinstance(p, str) for p in providers)
+        ):
+            raise ConfigError(
+                f"{field}: must be a non-empty list of provider names"
+            )
+        for provider in providers:
+            if provider not in PROVIDERS:
+                raise ConfigError(f"{field}: unknown provider '{provider}'")
+        chain[size] = providers
+    return chain
 
 
 def load_harness(path):
@@ -37,7 +65,7 @@ def load_harness(path):
             raise ConfigError(f"gates.{name}: cap_minutes: must be an integer")
         result[name] = {"commands": commands, "cap_minutes": cap}
 
-    return {"project": project, "gates": result}
+    return {"project": project, "gates": result, "chain": _load_chain(data)}
 
 
 def _check_path(tid, field, value, repo_root):
