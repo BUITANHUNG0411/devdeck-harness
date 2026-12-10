@@ -80,3 +80,102 @@ Without `--json`, `dh status` prints one line per task with its `id`, `status`
 and title, one indented line per attempt with its `n`, role, provider, model,
 outcome and counted flag, and one line per open decision with its `id`, `task`
 and `kind`. Empty sections print `tasks: none` or `open decisions: none`.
+
+## Decision files
+
+A decision is a question the owner (or supervisor, or GUI) answers. The
+runner writes the request; the answer is written by someone else. Both live in
+`<state_dir>/decisions/` (the state directory is described in `DESIGN.md` §3.1).
+
+### Paths
+
+| File | Written by | Meaning |
+| --- | --- | --- |
+| `decisions/<id>.json` | runner | Request, machine-readable. |
+| `decisions/<id>.md` | runner | Same request as a short Vietnamese page for the owner. |
+| `decisions/<id>.answer.json` | owner, supervisor or GUI | Answer. Optional until answered. |
+
+`<id>` is the decision id, for example `D-T-001-grant-1`. It is a plain file
+name: no path separators.
+
+### Request fields (`<id>.json`)
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `schema` | integer | Always `1`. |
+| `id` | string | Decision id; equals the file name. |
+| `task` | string | Task that waits on the decision. |
+| `kind` | string | Decision kind, for example `grant`, `gate_blocked`, `pause`, `credentials`. |
+| `question_vi` | string | Question in Vietnamese, one line. |
+| `context_vi` | string | Short Vietnamese context; may be empty. |
+| `options` | array of objects | Each `{"id": string, "label_vi": string}`. Non-empty. |
+| `recommendation` | string | One of the option ids. |
+| `default` | string | One of the option ids; applied after the deadline unless the kind is never-default. |
+| `deadline` | string or null | ISO-8601 time with offset, 48 hours after creation (for example `2026-12-12T09:00:00+07:00`). |
+| `blocks` | string | `task` (only that task waits) or `loop` (nothing runnable). |
+| `status` | string | `OPEN` when written. |
+| `evidence` | array | Paths or references to evidence; may be empty. |
+
+Recommendation and default per kind:
+
+| Kind | Options | `recommendation` | `default` |
+| --- | --- | --- | --- |
+| `grant` | `grant`, `deny` | `grant` | `deny` |
+| `gate_blocked` | `retry`, `defer` | `retry` | `defer` |
+| `pause` | `accept`, `block` | `block` | `block` |
+| any other | as given | first option | first option |
+
+### Answer fields (`<id>.answer.json`)
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `schema` | integer | Must be `1` (a boolean is rejected). |
+| `id` | string | Must equal the request `id`. |
+| `choice` | string | Must equal one of the request option ids. |
+| `by` | string | Non-empty; recorded as `answered_by`. |
+| `note_vi` | string | Optional note. Not checked. |
+| `at` | string | Optional ISO-8601 time. Not checked. |
+
+Any other keys are ignored.
+
+### Atomic writes
+
+Every writer, the runner and any answer writer, writes a file by creating a
+temporary file in the same `decisions/` folder and then renaming it over the
+target with `os.replace`. A reader never sees a half-written file. A failed
+write removes its temporary file.
+
+### Validation
+
+An answer is valid when all checks pass: it is a JSON object; `schema` is `1`;
+`id` equals the request `id`; `choice` is an option id; `by` is a non-empty
+string. A file that is not JSON, or fails any check, is invalid. The runner
+leaves the decision `OPEN` and records one `decision_invalid` event per
+distinct answer file content (the event detail holds the decision id, a short
+SHA-256 of the file and the reason). Reading the same invalid file again adds
+no event.
+
+### Deadline and default
+
+The runner checks answers between steps. Order:
+
+1. A valid answer applies at any time; its `choice` is recorded.
+2. Otherwise, if `deadline` is `null`, nothing happens.
+3. Otherwise, if the current time is at or after `deadline`, the `default`
+   applies, except for the never-default kinds `spending`,
+   `external_security` and `credentials`. For those, the decision stays `OPEN`
+   after the deadline until someone answers.
+4. Otherwise the decision stays `OPEN`.
+
+A valid answer is recorded with `answered_by` = its `by` and an event
+`decision_answer`. A default is recorded with `answered_by` = `default` and an
+event `decision_default`.
+
+### Statuses
+
+| Status | Meaning |
+| --- | --- |
+| `OPEN` | Waiting for an answer or the default. |
+| `ANSWERED` | A choice was recorded (`answer`, `answered_by`). Set by the runner. |
+| `APPLIED` | The choice has been carried out. Defined in the schema; the decision module does not set it yet. |
+| `EXPIRED` | Defined in the schema; the decision module does not set it yet. |

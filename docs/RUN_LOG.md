@@ -55,3 +55,8 @@ Three lines per task: task, coder/attempts, result.
 - Coder: claude-haiku-subagent (OpenCode free outage) in 10 small briefs; repair round 1 by Nemotron (beeknoee, owner trial) = TIMEOUT at 30 min, broke 8 tests → counted, diff kept, redone by Haiku. 1 counted failure.
 - Reviews: Opus REPAIR (gate-run code wrote out of scope → integrated) → repair (re-check scope + diff after gates and before integrate) → Opus ACCEPT (all 5 items, canary PASS).
 - Result: PASS — gate 305 tests (host); `dh canary` exit 0.
+
+## T8 — Watchdog and decision files
+- Coder: functions i1/i2/i4/i5 by Nemotron (beeknoee trial, split mode), i3 + wiring by claude-haiku-subagent; systemd units by Nemotron, test fixed by Haiku. Counted failures: Nemotron i1 (cap), i3 x2.
+- Reviews: Opus ACCEPT (items 1–5; 12/13 mutations caught).
+- Result: items 1–5 PASS — gate 409 tests (host), canary PASS. Item 6 (real demo run): first run → T-1 coded OK by claude-haiku, gates PASS, review UNAVAILABLE (reviewer got the coder brief, no JSON schema) → fixed in the next commit, then re-run.

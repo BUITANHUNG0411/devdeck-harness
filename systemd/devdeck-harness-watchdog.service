@@ -1,0 +1,9 @@
+[Unit]
+Description=devdeck-harness watchdog (one check)
+
+[Service]
+Type=oneshot
+ExecStart=%h/Github_Project/devdeck-harness/bin/dh --repo %h/Github_Project/devdeck-harness watchdog --once
+TimeoutStartSec=120
+Nice=10
+NoNewPrivileges=yes

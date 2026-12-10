@@ -3,14 +3,17 @@ import datetime
 import fcntl
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
+import tomllib
 
 from .canary import run_canary
 from .config import ConfigError, load_harness, load_plan, plan_digest
 from . import adapters as adapters_module
 from . import review as review_module
+from . import watchdog as watchdog_module
 from .journal import SCHEMA_VERSION, connect, seed, snapshot
 from .runner import Runner
 from .runner_state import request_stop
@@ -351,6 +354,63 @@ def _status(args):
     return 0
 
 
+def _unit_active(unit):
+    try:
+        result = subprocess.run(
+            ["systemctl", "--user", "is-active", "--quiet", unit],
+            timeout=10,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def _wake_run(argv):
+    try:
+        subprocess.run(argv, timeout=300, stdin=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        # The wake still counts against the daily limit.
+        print(f"dh watchdog: wake failed: {exc}", file=sys.stderr)
+
+
+def _watchdog(args):
+    if not args.once:
+        print("usage: dh watchdog --once [--wake]", file=sys.stderr)
+        return 64
+    try:
+        with open(_harness_path(args.repo), "rb") as f:
+            raw = tomllib.load(f)
+        state = _state_dir(args, raw)
+        os.makedirs(state, exist_ok=True)
+        unit = "dh-run-" + os.path.basename(os.path.abspath(args.repo))
+        conn = connect(os.path.join(state, "journal.db"))
+    except (OSError, tomllib.TOMLDecodeError, KeyError, sqlite3.Error) as exc:
+        return _fail(f"watchdog: {exc}")
+    try:
+        raised = watchdog_module.run_once(
+            conn,
+            state,
+            raw,
+            datetime.datetime.now(datetime.timezone.utc),
+            unit_active=lambda: _unit_active(unit),
+            free_gb=lambda: shutil.disk_usage(state).free / 1e9,
+            leftover_pids=lambda: {},
+            notify=watchdog_module.notify_desktop,
+            wake_run=_wake_run,
+            wake_flag=args.wake,
+        )
+    except (OSError, sqlite3.Error) as exc:
+        return _fail(f"watchdog: {exc}")
+    finally:
+        conn.close()
+    for kind, key, detail in raised:
+        print(f"alarm {kind} {key or '-'}: {detail}")
+    return 0
+
+
 def _admin(args, action):
     try:
         state = _admin_state(args)
@@ -400,6 +460,14 @@ def main(argv=None):
     subs.choices["run"].set_defaults(handler=_run)
     subs.choices["stop"].set_defaults(handler=_stop)
     subs.choices["canary"].set_defaults(handler=lambda args: run_canary())
+
+    subs.choices["watchdog"].add_argument(
+        "--once", action="store_true", help="check once and exit"
+    )
+    subs.choices["watchdog"].add_argument(
+        "--wake", action="store_true", help="allow a supervisor wake (max 3 per day)"
+    )
+    subs.choices["watchdog"].set_defaults(handler=_watchdog)
 
     subs.choices["status"].add_argument(
         "--json", action="store_true", help="print stable JSON"

@@ -57,7 +57,10 @@ class GateWrapperTests(unittest.TestCase):
         overall = self._run(cmd, wrapper, cap_s=600)
         self.assertEqual(overall, "PASS")
         argv = self.logf.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(argv, [str(self.cwd), "600", "sh", "-c", cmd])
+        self.assertEqual(
+            argv,
+            [str(self.cwd), "600", "env", "PYTHONDONTWRITEBYTECODE=1", "sh", "-c", cmd],
+        )
         rows = self.conn.execute(
             "SELECT command, result FROM gate_runs ORDER BY id"
         ).fetchall()

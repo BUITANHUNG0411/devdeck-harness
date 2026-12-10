@@ -7,6 +7,7 @@ module drives the journal through a full attempt; the helpers it uses stay pure.
 import datetime
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -95,10 +96,28 @@ class Runner:
 
     def _tree_unchanged(self, worktree, base, write_scope, attempt_dir):
         # the gates run the coder's code, so re-check the tree they may have changed
-        if scope.check_attempt_scope(self.repo, worktree, write_scope, self.repo, base=base):
+        try:
+            if scope.check_attempt_scope(self.repo, worktree, write_scope, self.repo, base=base):
+                return False
+            saved = (attempt_dir / "diff.patch").read_text(encoding="utf-8")
+            return self._worktree_diff(worktree, base) == saved
+        except (subprocess.CalledProcessError, OSError):
+            # a broken worktree (e.g. the coder overwrote its .git file) is not unchanged
             return False
-        saved = (attempt_dir / "diff.patch").read_text(encoding="utf-8")
-        return self._worktree_diff(worktree, base) == saved
+
+    def _remove_worktree(self, att):
+        # the outcome is saved before this runs; a broken worktree must not stop the loop
+        if not os.path.isdir(att["worktree"]):
+            return
+        try:
+            worktree_module.remove_attempt_worktree(self.repo, att["dir"])
+        except (subprocess.CalledProcessError, OSError):
+            shutil.rmtree(Path(att["dir"]) / "work", ignore_errors=True)
+            subprocess.run(
+                ["git", "-C", str(self.repo), "worktree", "prune"],
+                capture_output=True,
+                text=True,
+            )
 
     def _partial_diff(self, worktree):
         # used when recovering an interrupted attempt; a broken worktree keeps no diff
@@ -152,8 +171,7 @@ class Runner:
         runner_state.recover_interrupted(
             self.conn, self.state_dir, self._iso(), git_diff=self._partial_diff
         )
-        if os.path.isdir(att["worktree"]):
-            worktree_module.remove_attempt_worktree(self.repo, att["dir"])
+        self._remove_worktree(att)
 
     def _checkpoint(self, att):
         """Return True when a stop was requested (the attempt is interrupted, marker cleared)."""
@@ -187,7 +205,20 @@ class Runner:
 
     # loop
 
+    def _set_run_status(self, status):
+        self.conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('run_status', ?)", (status,)
+        )
+        self.conn.commit()
+
     def run(self, max_cycles=None):
+        self._set_run_status("RUNNING")
+        try:
+            return self._loop(max_cycles)
+        finally:
+            self._set_run_status("STOPPED")
+
+    def _loop(self, max_cycles):
         runner_state.recover_interrupted(
             self.conn, self.state_dir, self._iso(), git_diff=self._partial_diff
         )
@@ -287,18 +318,23 @@ class Runner:
         if self._checkpoint(att):
             return "STOPPED"
 
-        violations = scope.check_attempt_scope(
-            self.repo, att["worktree"], spec["scope"], self.repo, base=att["base"]
-        )
         diff = ""
-        if violations:
+        try:
+            violations = scope.check_attempt_scope(
+                self.repo, att["worktree"], spec["scope"], self.repo, base=att["base"]
+            )
+            if violations:
+                outcome = "SCOPE"
+            else:
+                diff = self._worktree_diff(att["worktree"], att["base"])
+                (att["dir"] / "diff.patch").write_text(diff, encoding="utf-8")
+                outcome = result.outcome
+                if outcome == "OK" and not diff.strip():
+                    outcome = "IMPL_FAIL"
+        except (subprocess.CalledProcessError, OSError):
+            # the coder broke the worktree (e.g. overwrote its .git file): a scope failure
+            diff = ""
             outcome = "SCOPE"
-        else:
-            diff = self._worktree_diff(att["worktree"], att["base"])
-            (att["dir"] / "diff.patch").write_text(diff, encoding="utf-8")
-            outcome = result.outcome
-            if outcome == "OK" and not diff.strip():
-                outcome = "IMPL_FAIL"
         if self._checkpoint(att):
             return "STOPPED"
 
@@ -518,6 +554,5 @@ class Runner:
             "UPDATE attempts SET outcome = ?, counted = ?, ended_at = ? WHERE id = ?",
             (outcome, 1 if counted else 0, self._iso(), att["id"]),
         )
-        if os.path.isdir(att["worktree"]):
-            worktree_module.remove_attempt_worktree(self.repo, att["dir"])
         self.conn.commit()
+        self._remove_worktree(att)

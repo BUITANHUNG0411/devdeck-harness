@@ -94,6 +94,9 @@ class DecisionTests(_Base):
         super().setUp()
         self.add_task("T-001", "IN_PROGRESS")
 
+    def answer(self, decision_id, choice, by="owner"):
+        return {"schema": 1, "id": decision_id, "choice": choice, "by": by}
+
     def test_open_decision_writes_row_file_and_event(self):
         first = open_decision(self.conn, self.state, "T-001", "merge", ["a", "b"], NOW)
         second = open_decision(self.conn, self.state, "T-001", "merge", ["a"], NOW)
@@ -106,17 +109,12 @@ class DecisionTests(_Base):
         self.assertEqual(row, ("T-001", "merge", "OPEN", NOW))
         with open(os.path.join(self.state, "decisions", first + ".json")) as f:
             data = json.load(f)
-        self.assertEqual(
-            data,
-            {
-                "schema": 1,
-                "id": first,
-                "task": "T-001",
-                "kind": "merge",
-                "options": [{"id": "a"}, {"id": "b"}],
-                "status": "OPEN",
-            },
-        )
+        self.assertEqual(data["schema"], 1)
+        self.assertEqual(data["id"], first)
+        self.assertEqual(data["task"], "T-001")
+        self.assertEqual(data["kind"], "merge")
+        self.assertEqual([o["id"] for o in data["options"]], ["a", "b"])
+        self.assertEqual(data["status"], "OPEN")
         self.assertEqual(
             [e for e in self.events() if e[2] == "decision_open"],
             [("runner", "T-001", "decision_open")] * 2,
@@ -125,7 +123,9 @@ class DecisionTests(_Base):
     def test_valid_answer_is_applied_once(self):
         decision = open_decision(self.conn, self.state, "T-001", "merge", ["a", "b"], NOW)
         self.write_file(
-            "decisions", decision + ".answer.json", text='{"choice": "b"}'
+            "decisions",
+            decision + ".answer.json",
+            text=json.dumps(self.answer(decision, "b")),
         )
         self.assertEqual(
             read_answers(self.conn, self.state, NOW),
@@ -146,7 +146,7 @@ class DecisionTests(_Base):
         self.write_file(
             "decisions",
             decision + ".answer.json",
-            text='{"choice": "a", "by": "reviewer"}',
+            text=json.dumps(self.answer(decision, "a", by="reviewer")),
         )
         read_answers(self.conn, self.state, NOW)
         self.assertEqual(
@@ -159,7 +159,9 @@ class DecisionTests(_Base):
     def test_invalid_choice_stays_open(self):
         decision = open_decision(self.conn, self.state, "T-001", "merge", ["a"], NOW)
         self.write_file(
-            "decisions", decision + ".answer.json", text='{"choice": "zzz"}'
+            "decisions",
+            decision + ".answer.json",
+            text=json.dumps(self.answer(decision, "zzz")),
         )
         self.assertEqual(read_answers(self.conn, self.state, NOW), [])
         self.assertEqual(

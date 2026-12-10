@@ -9,9 +9,13 @@ from .adapters import _signal_group
 
 
 def _wrap_command(command, wrapper):
+    # no __pycache__ from gates: a project without a .gitignore would see it as SCOPE
     if not wrapper:
-        return command
-    return shlex.join(list(wrapper)) + " sh -c " + shlex.quote(command)
+        return "PYTHONDONTWRITEBYTECODE=1 sh -c " + shlex.quote(command)
+    # the sandbox wrapper scrubs the environment (env -i), so the variable goes inside it
+    return shlex.join(
+        list(wrapper) + ["env", "PYTHONDONTWRITEBYTECODE=1", "sh", "-c", command]
+    )
 
 
 def _reap_leftovers(proc, log_path):
