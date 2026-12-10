@@ -1,0 +1,7 @@
+[project]
+name = "demo"
+integration_branch = "main"
+
+[gates.unit]
+commands = ["python3 -m unittest discover -s tests"]
+cap_minutes = 5

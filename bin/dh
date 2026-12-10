@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
+export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONDONTWRITEBYTECODE=1
+exec python3 -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from devdeck_harness.cli import main; sys.exit(main())' "$ROOT" "$@"

@@ -1,0 +1,26 @@
+[[task]]
+id = "T-1"
+title = "Add function slugify(text)"
+deps = []
+scope = ["calc/slug.py", "tests/test_slug.py"]
+gates = ["unit"]
+size = "small"
+acceptance = "acceptance/T-1.md"
+
+[[task]]
+id = "T-2"
+title = "Add function word_count(text)"
+deps = ["T-1"]
+scope = ["calc/words.py", "tests/test_words.py"]
+gates = ["unit"]
+size = "small"
+acceptance = "acceptance/T-2.md"
+
+[[task]]
+id = "T-3"
+title = "Add CLI that prints slug and word count"
+deps = ["T-1", "T-2"]
+scope = ["calc/__main__.py", "tests/test_main.py"]
+gates = ["unit"]
+size = "small"
+acceptance = "acceptance/T-3.md"
