@@ -113,3 +113,6 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 - `dh run` seeds tasks only into an empty journal; tasks added to the plan later are never seeded.
 - No runner-level test for binary/file-name secret cases; `--ignore-submodules=all` hides gitlinks from the scan (scope should refuse them); secret-blocked attempt closes as "OK" (a SECRET outcome would be clearer).
 - Docs: decision id examples (STATE_API.md, DESIGN §3.3) lack the `-<provider>` suffix of provider_disabled ids; assert provider names contain no "/".
+
+## Must fix before installing the watchdog (found 2026-12-10)
+- `systemd/devdeck-harness-watchdog.service` runs `dh --repo ~/Github_Project/devdeck-harness watchdog --once`, but the harness repo has no `harness/harness.toml` → rc=1 every 2 min. The unit needs the PRODUCT project path (e.g. a template unit `devdeck-harness-watchdog@.service` or an EnvironmentFile with DH_REPO); install script must take the project path.
