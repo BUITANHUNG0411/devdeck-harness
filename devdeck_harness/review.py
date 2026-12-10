@@ -34,6 +34,69 @@ REVIEW_SCHEMA = {
 }
 
 
+def review_json_schema():
+    """JSON Schema (draft-07 style) equivalent to REVIEW_SCHEMA, for claude --json-schema."""
+    return {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+            "verdict": {"type": "string", "enum": ["ACCEPT", "REPAIR"]},
+            "findings": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "severity": {
+                            "type": "string",
+                            "enum": ["BLOCKING", "NON_BLOCKING"],
+                        },
+                        "category": {
+                            "type": "string",
+                            "enum": ["ITEM", "REGRESSION", "SECURITY", "OTHER"],
+                        },
+                        "acceptance_item": {"type": ["string", "null"]},
+                        "file": {"type": ["string", "null"]},
+                        "text": {"type": "string", "minLength": 1},
+                    },
+                    "required": [
+                        "id",
+                        "severity",
+                        "category",
+                        "acceptance_item",
+                        "file",
+                        "text",
+                    ],
+                },
+            },
+            "summary": {"type": "string"},
+        },
+        "required": ["verdict", "findings", "summary"],
+    }
+
+
+def build_review_prompt(task_title, acceptance_text, changed_paths, coder_brief):
+    """Prompt for the reviewer: its role, the acceptance items and the coder brief."""
+    paths = "\n".join(f"- {path}" for path in changed_paths) or "- (none)"
+    return (
+        "You are an independent, read-only reviewer of the files in your current "
+        "directory. You did not write this code. Do not edit anything.\n"
+        f"\nTask: {task_title}\n"
+        "\nAcceptance items (the frozen criteria for this task):\n"
+        f"{acceptance_text}\n"
+        "\nChanged paths:\n"
+        f"{paths}\n"
+        "\nRules:\n"
+        "- Mark a finding BLOCKING only if it breaks a listed acceptance item (put that"
+        " item's text in acceptance_item), is a regression, or is a security issue.\n"
+        "- Everything else is NON_BLOCKING.\n"
+        "- verdict is ACCEPT when there is no BLOCKING finding, otherwise REPAIR.\n"
+        "- Reply only with the JSON object of the schema, no prose.\n"
+        "\nTask brief given to the coder:\n"
+        f"{coder_brief}\n"
+    )
+
+
 def _matches(value, type_name):
     if type_name == "str":
         return isinstance(value, str)
@@ -84,18 +147,24 @@ def parse_review(stdout):
         envelope = json.loads(stdout)
     except ValueError:
         return {"status": "UNAVAILABLE", "reason": "stdout is not JSON"}
-    if not isinstance(envelope, dict) or not isinstance(envelope.get("result"), str):
+    if not isinstance(envelope, dict):
         return {"status": "UNAVAILABLE", "reason": "envelope without result string"}
-    text = envelope["result"].strip()
-    if text.startswith("```"):
-        lines = text.splitlines()[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        text = "\n".join(lines).strip()
-    try:
-        answer = json.loads(text)
-    except ValueError:
-        return {"status": "UNAVAILABLE", "reason": "review reply is not JSON"}
+    if isinstance(envelope.get("structured_output"), dict):
+        # --json-schema puts the parsed object here; "result" is only prose
+        answer = envelope["structured_output"]
+    else:
+        if not isinstance(envelope.get("result"), str):
+            return {"status": "UNAVAILABLE", "reason": "envelope without result string"}
+        text = envelope["result"].strip()
+        if text.startswith("```"):
+            lines = text.splitlines()[1:]
+            if lines and lines[-1].strip() == "```":
+                lines = lines[:-1]
+            text = "\n".join(lines).strip()
+        try:
+            answer = json.loads(text)
+        except ValueError:
+            return {"status": "UNAVAILABLE", "reason": "review reply is not JSON"}
     error = _check_fields(answer, REVIEW_SCHEMA, "review")
     if error:
         return {"status": "UNAVAILABLE", "reason": error}
@@ -265,6 +334,8 @@ def run_review(
             "--permission-mode",
             "default",
             "--strict-mcp-config",
+            "--json-schema",
+            json.dumps(review_json_schema()),
             "--",
             brief,
         ]

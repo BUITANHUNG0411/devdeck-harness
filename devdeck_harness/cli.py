@@ -160,10 +160,17 @@ def _reviewer(repo, harness):
     sensitive = review_module.load_sensitive_paths(_harness_path(repo))
 
     def reviewer(worktree, brief, changed):
+        # the brief already holds title and acceptance text, so it stands in for both
+        prompt = review_module.build_review_prompt(
+            task_title="",
+            acceptance_text=brief,
+            changed_paths=changed,
+            coder_brief=brief,
+        )
         return review_module.run_review(
             worktree,
             "PASS",
-            brief,
+            prompt,
             1800,
             changed_paths=changed,
             sensitive_paths=sensitive,

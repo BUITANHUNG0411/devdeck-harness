@@ -101,3 +101,9 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 - Automatic split mode: Haiku writes tests + signatures (one function per item, one file), a cheap
   coder (e.g. Beeknoee Nemotron, DESIGN §11.8) writes only the bodies; 2 failures → Haiku. See
   docs/CHEAP_MODEL_TRIAL.md.
+
+## From T8 reviews (non-blocking)
+- Review prompt: say BLOCKING acceptance findings need category ITEM (apply_acceptance downgrades others) and that acceptance_item omits the leading "- "; cli passes the whole coder brief as acceptance text (duplicated, includes scope lines) and an empty task title.
+- test_gate_bytecode is masked when the outer gate sets PYTHONDONTWRITEBYTECODE; scope/_tree_unchanged exception paths untested.
+- Watchdog unit name skips start.sh's character filter; `dh run` started without systemd gives a false runner_inactive alarm; leftover_pids always empty in the CLI; over-cap attempts only alarm (no kill/TIMEOUT); dedup is permanent per kind+task.
+- Plan task ids not validated ('/' breaks open_decision after the DB insert); wake.py fixed temp name, corrupt wake-count.json raises; malformed hand-edited deadline makes read_answers raise.
