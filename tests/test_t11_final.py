@@ -375,7 +375,9 @@ class TerminalJTests(unittest.TestCase):
 
     def test_narrow_terminal_and_long_ids_stay_aligned(self):
         rows = [["opencode/" + "x" * 80, "ok"]]
-        text = term.table(["Model", "State"], rows)
+        # Explicitly control the width; never inherit the host TTY / COLUMNS.
+        with mock.patch.object(term, "term_width", return_value=80):
+            text = term.table(["Model", "State"], rows)
         lines = text.splitlines()
         self.assertTrue(lines)
         for line in lines:

@@ -78,10 +78,13 @@ def sanitize(text, width=None):
     return text
 
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+
+
 def visible_len(text):
-    """Length in terminal cells, counting wide (East-Asian) chars as 2."""
+    """Length in terminal cells, counting ANSI escapes as zero width."""
     total = 0
-    for ch in text or "":
+    for ch in _ANSI_RE.sub("", text or ""):
         if unicodedata.combining(ch):
             continue
         total += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
