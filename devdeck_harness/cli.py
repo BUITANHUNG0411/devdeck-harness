@@ -10,11 +10,20 @@ import sys
 import tomllib
 
 from .canary import run_canary
-from .config import ConfigError, load_harness, load_plan, plan_digest
+from .config import (
+    ConfigError,
+    load_harness,
+    load_plan,
+    plan_digest,
+    render_roles_toml,
+    write_roles,
+)
+from .detect import detect_clis
+from .ranking import rank_models
 from . import adapters as adapters_module
 from . import review as review_module
 from . import watchdog as watchdog_module
-from .journal import SCHEMA_VERSION, connect, seed, snapshot
+from .journal import SCHEMA_VERSION, connect, connect_readonly, seed, snapshot
 from .runner import Runner
 from .runner_state import request_stop
 
@@ -32,6 +41,7 @@ COMMANDS = {
     "decide": "answer a decision file",
     "watchdog": "check for stalled runs",
     "canary": "run a canary check",
+    "setup": "detect CLIs and write harness roles",
 }
 
 PLAN_COMMANDS = {
@@ -158,6 +168,11 @@ def _run(args):
 
 def _reviewer(repo, harness):
     sensitive = review_module.load_sensitive_paths(_harness_path(repo))
+    # [roles].reviewer is the preferred reviewer model (load_harness defaults
+    # it to "sonnet" when [roles] is absent, so behaviour is unchanged then);
+    # sensitive changes still escalate to opus inside run_review. Hand-built
+    # harness dicts without "roles" fall back the same way.
+    model = (harness.get("roles") or {}).get("reviewer")
 
     def reviewer(worktree, brief, changed):
         # the brief already holds title and acceptance text, so it stands in for both
@@ -174,9 +189,139 @@ def _reviewer(repo, harness):
             1800,
             changed_paths=changed,
             sensitive_paths=sensitive,
+            model=model,
         )
 
     return reviewer
+
+
+def _or_none(value):
+    return value if value else "(không có)"
+
+
+# Attempts record the adapter/provider name; map it back to the models.toml
+# model name that `dh setup` writes into [coder_chain].coder_order.
+_PROVIDER_TO_MODEL = {
+    "opencode-free": "opencode/deepseek-v4.1-flash-free",
+    "agy": "agy",
+    "claude-haiku": "haiku",
+}
+
+
+def _setup_state_dir(args):
+    """_state_dir(args, harness) when harness.toml loads; else --state-dir/XDG base.
+
+    Setup must work before any harness.toml exists (it creates one), so a
+    missing/unreadable file falls back instead of failing.
+    """
+    try:
+        return _state_dir(args, load_harness(_harness_path(args.repo)))
+    except (ConfigError, OSError):
+        if args.state_dir:
+            return os.path.expanduser(args.state_dir)
+        base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+        return os.path.join(base, "devdeck-harness")
+
+
+def _journal_stats(args):
+    """{model: {pass, fail}} from the journal, or None (act as if no journal).
+
+    Only reads: a missing/unreadable journal must never break setup, and
+    setup must not create one just to suggest roles.
+    """
+    path = os.path.join(_setup_state_dir(args), "journal.db")
+    if not os.path.exists(path):
+        return None
+    conn = None
+    try:
+        conn = connect_readonly(path)
+        rows = conn.execute(
+            "SELECT model, provider, outcome FROM attempts"
+            " WHERE outcome IN ('OK', 'IMPL_FAIL', 'TIMEOUT', 'SCOPE')"
+        ).fetchall()
+        stats = {}
+        for model, provider, result in rows:
+            key = model or _PROVIDER_TO_MODEL.get(provider)
+            if not key:
+                continue
+            entry = stats.setdefault(key, {"pass": 0, "fail": 0})
+            is_pass = result == "OK"
+            entry["pass" if is_pass else "fail"] += 1
+        return stats or None
+    except (OSError, sqlite3.Error):
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _setup_summary(detected, ranked):
+    lines = ["Đã phát hiện các CLI:"]
+    if detected:
+        for cli in detected:
+            state = {True: "đã đăng nhập", False: "chưa đăng nhập", None: "không rõ"}[cli.get("logged_in")]
+            lines.append(f"  - {cli.get('name')}: {state}")
+    else:
+        lines.append("  - (không phát hiện CLI nào)")
+    lines.append("")
+    lines.append("Gợi ý vai trò:")
+    lines.append(f"  Planner: {_or_none(ranked['planner'])}")
+    lines.append(f"  Reviewer: {_or_none(ranked['reviewer'])}")
+    lines.append(f"  Supervisor: {_or_none(ranked['supervisor'])}")
+    coder = ", ".join(ranked["coder_order"]) or "(không có)"
+    lines.append(f"  Coder order: {coder}")
+    return "\n".join(lines)
+
+
+def _allow_coder_clis(args):
+    """[coder_chain].allow_clis from harness.toml, or None (no file/key)."""
+    try:
+        with open(_harness_path(args.repo), "rb") as f:
+            raw = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    chain = raw.get("coder_chain")
+    if not isinstance(chain, dict):
+        return None
+    allow = chain.get("allow_clis")
+    if not isinstance(allow, list) or not allow:
+        return None
+    return [str(x) for x in allow if isinstance(x, str) and x]
+
+
+def _setup(args):
+    # detect_clis only ever reports name/path/logged_in, never file contents.
+    detected = detect_clis()
+    allowed = _allow_coder_clis(args)
+    ranked = rank_models(
+        detected,
+        journal_stats=_journal_stats(args),
+        allowed_coder_clis=allowed,
+    )
+    warned_empty = bool(allowed and not ranked["coder_order"])
+    if warned_empty:
+        print(
+            "dh setup: warning: [coder_chain].allow_clis lọc hết coder "
+            f"(allow_clis={allowed}); không còn coder nào khả dụng."
+        )
+    print(_setup_summary(detected, ranked))
+    if args.yes and not ranked["coder_order"]:
+        print("Không ghi harness.toml vì coder_order trống.")
+        return 1
+    if not args.yes:
+        # Print only the new block: the existing file may hold secrets.
+        print("\nChế độ xem trước — TOML sẽ ghi (chưa ghi file):")
+        print(render_roles_toml(ranked, ranked["coder_order"]))
+        print("Chạy lại với --yes để ghi vào harness/harness.toml.")
+        return 0
+    # --yes: write the suggestions as the harness roles.
+    path = _harness_path(args.repo)
+    try:
+        write_roles(path, ranked, ranked["coder_order"])
+    except OSError as exc:
+        return _fail(f"setup: {exc}")
+    print("\nĐã ghi vào harness/harness.toml.")
+    return 0
 
 
 def _stop(args):
@@ -467,6 +612,11 @@ def main(argv=None):
     subs.choices["run"].set_defaults(handler=_run)
     subs.choices["stop"].set_defaults(handler=_stop)
     subs.choices["canary"].set_defaults(handler=lambda args: run_canary())
+
+    subs.choices["setup"].add_argument(
+        "--yes", action="store_true", help="accept the suggestions and write them"
+    )
+    subs.choices["setup"].set_defaults(handler=_setup)
 
     subs.choices["watchdog"].add_argument(
         "--once", action="store_true", help="check once and exit"

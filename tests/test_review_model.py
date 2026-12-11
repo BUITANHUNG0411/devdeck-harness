@@ -25,7 +25,7 @@ class ChooseReviewerModelTests(unittest.TestCase):
 
 
 class RunReviewModelTests(unittest.TestCase):
-    def _model_for(self, changed_paths, sensitive_paths):
+    def _model_for(self, changed_paths, sensitive_paths, model=None):
         seen = []
 
         def runner(argv, cwd, cap_s):
@@ -41,6 +41,7 @@ class RunReviewModelTests(unittest.TestCase):
                 runner=runner,
                 changed_paths=changed_paths,
                 sensitive_paths=sensitive_paths,
+                model=model,
             )
         self.assertEqual(len(seen), 1)
         argv = seen[0]
@@ -51,6 +52,18 @@ class RunReviewModelTests(unittest.TestCase):
 
     def test_plain_change_uses_sonnet(self):
         self.assertEqual(self._model_for(["src/x.py"], ["harness/"]), "sonnet")
+
+    def test_configured_model_wins_for_plain_change(self):
+        self.assertEqual(
+            self._model_for(["src/x.py"], ["harness/"], model="gemini-2.5-pro"),
+            "gemini-2.5-pro",
+        )
+
+    def test_sensitive_change_still_escalates_over_configured_model(self):
+        self.assertEqual(
+            self._model_for(["harness/x.py"], ["harness/"], model="gemini-2.5-pro"),
+            "opus",
+        )
 
 
 class LoadSensitivePathsTests(unittest.TestCase):

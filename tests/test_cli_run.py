@@ -251,6 +251,45 @@ class CliRunTest(RepoTest):
 
         self.assertEqual(run_review.call_args.kwargs["sensitive_paths"], ["harness/"])
 
+    def test_roles_reviewer_model_reaches_run_review(self):
+        (self.repo / "harness" / "harness.toml").write_text(
+            HARNESS_TOML + '\n[roles]\nreviewer = "gemini-2.5-pro"\n'
+        )
+        self.approve_plan()
+
+        with mock.patch("devdeck_harness.cli.Runner") as fake_runner:
+            fake_runner.return_value.run.return_value = "IDLE"
+            code = main(
+                ["--repo", str(self.repo), "--state-dir", str(self.state), "run"]
+            )
+        self.assertEqual(code, 0)
+        reviewer = fake_runner.call_args.args[6]
+
+        with mock.patch(
+            "devdeck_harness.review.run_review", return_value={"status": "OK"}
+        ) as run_review:
+            reviewer("worktree", "brief", ["src/x.py"])
+
+        self.assertEqual(run_review.call_args.kwargs["model"], "gemini-2.5-pro")
+
+    def test_absent_roles_defaults_reviewer_to_sonnet(self):
+        self.approve_plan()
+
+        with mock.patch("devdeck_harness.cli.Runner") as fake_runner:
+            fake_runner.return_value.run.return_value = "IDLE"
+            code = main(
+                ["--repo", str(self.repo), "--state-dir", str(self.state), "run"]
+            )
+        self.assertEqual(code, 0)
+        reviewer = fake_runner.call_args.args[6]
+
+        with mock.patch(
+            "devdeck_harness.review.run_review", return_value={"status": "OK"}
+        ) as run_review:
+            reviewer("worktree", "brief", ["src/x.py"])
+
+        self.assertEqual(run_review.call_args.kwargs["model"], "sonnet")
+
 
 if __name__ == "__main__":
     unittest.main()
