@@ -2,6 +2,31 @@
 
 Findings outside frozen acceptance criteria. Not done until scheduled.
 
+## Release preflight (2026-12-11)
+
+- RESOLVED (schema v4): journal observability semantics. The pre-v4 writer
+  (`runner.py:_prepare` then `runner.py:_review`) overwrote coder
+  model/effort on the attempt row with reviewer values after review.
+  Schema v4 separates them permanently: coder requested model/effort live
+  on `attempts.coder_model_requested`/`coder_effort_requested`, reviewer
+  requested/selected model and requested effort live on the attempt's
+  `reviews` row (`reviewer_model_requested`/`reviewer_model_effective`/
+  `reviewer_effort_requested`); a review never overwrites coder metadata.
+  Legacy `model_requested`/`model_effective`/`effort_requested` stay exposed
+  verbatim for existing consumers; pre-v4 rows are marked
+  `metadata_status = 'legacy_ambiguous'` (coder effort lost to the old
+  overwrite — never fabricated), while a `recorded` row's `null` coder
+  effort means the provider default was explicitly selected. Regression
+  tests: `tests/test_journal_metadata.py`.
+- Deferred features (not implemented): Deterministic Task Context
+  Packages, leader quota optimization, adaptive reasoning effort, token
+  usage analytics, model performance history beyond pass/fail rank
+  demotion, additional runtime adapters/role engines, CLI UX polish.
+- Onboarding limitations to fix in a later UX pass: some menu errors
+  cancel the wizard; Enter behaviour inconsistent in menus; keeping the
+  default coder may skip effort selection; planner/supervisor lack
+  execution consumers.
+
 ## From S0 review
 - test_ssh_agent_unreachable should assert rc==2 / "Error connecting" (now passes also when agent has no identities).
 - test_credential_paths_hidden does not cover .claude / .claude.json.
@@ -30,7 +55,7 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 - Kill leftover process-group members after a worker exits normally (T5/T7 leftover-process check).
 
 ## From T4 review (non-blocking)
-- Pause decision text says "có nhà cung cấp khả dụng" — wrong when providers are disabled.
+- Pause decision text says "có nhà cung cấp khả dụng" ("a provider is available") — wrong when providers are disabled.
 - AUTH recorded twice opens two provider_disabled decisions; no alarm row on AUTH/STARTUP.
 - RATE_LIMIT doubling never resets with time.
 - A worker can escape the group kill with setsid (systemd-run --scope later).
@@ -116,6 +141,37 @@ Findings outside frozen acceptance criteria. Not done until scheduled.
 
 ## Must fix before installing the watchdog (found 2026-12-10)
 - `systemd/devdeck-harness-watchdog.service` runs `dh --repo ~/Github_Project/devdeck-harness watchdog --once`, but the harness repo has no `harness/harness.toml` → rc=1 every 2 min. The unit needs the PRODUCT project path (e.g. a template unit `devdeck-harness-watchdog@.service` or an EnvironmentFile with DH_REPO); install script must take the project path.
+
+## Audit backlog (independent Claude Opus audit, 2026-12-11) — DEFERRED
+
+Recorded verbatim from the audit; NOT implemented in the F-01/F-03/F-09 hotfix
+(feature freeze). Each item keeps its audit ID and severity.
+
+MEDIUM:
+- F-02: escaping symlink scope enforcement.
+- F-04: stderr provider failure misclassification.
+- F-05: acceptance file protection.
+- F-06: reviewer lacks OS-level sandbox isolation.
+- F-07: future journal schema version downgrade.
+- F-08: approval digest excludes acceptance contents.
+
+LOW:
+- F-10: fresh/migrated metadata_status default mismatch.
+- F-11: overly permissive acceptance citation matching.
+- F-12: incorrect security script comment.
+- F-13: missing pasta classified as gate failure.
+- F-14: writable persistent provider state.
+- F-15: inaccurate escaping symlink documentation.
+
+Also deferred: orphaned review-copy cleanup after SIGKILL (a killed runner
+can leave a stale review copy under `<state_dir>/attempts/`; cleanup runs on
+the next start at the earliest).
+
+Resolved by this hotfix (for reference): F-01 (HIGH, state collision between
+same-named repositories — fingerprint state dirs + `owner.json` binding),
+F-03 (MEDIUM, `dh status` opened the journal writable and silently
+migrated it — now `connect_readonly`), F-09 (LOW, unsafe `project.name`
+accepted as a path component — now validated in `load_harness`).
 
 ## From the install.sh reviews (non-blocking)
 - install.sh: refuse a project path ending in a space (systemd trims env values → timer would fail); NAME collisions (`a.b` vs `a-b`) silently overwrite the env file; no cleanup trap for the temp env file; error message should list allowed characters.

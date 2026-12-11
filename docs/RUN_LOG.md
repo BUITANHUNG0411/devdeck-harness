@@ -65,3 +65,34 @@ Three lines per task: task, coder/attempts, result.
 - Opus overall review: all T2–T8 criteria PASS (15/18 mutations caught); REPAIR on 2 blocking: `dh run` integrated without secretscan (SECURITY), provider_disabled "allow" never re-enabled the provider (LOOP).
 - Repair (claude-haiku-subagent): secretscan before integrate → BLOCKED + alarm; reviewer `--setting-sources user`; re-review REPAIR (provider matched by timestamp) → R10: provider name in the decision id → limited Opus ACCEPT.
 - Result: PASS — gate 423 tests (host), canary PASS.
+
+## T19 + T11 — Onboarding, model ranking, generic adapter
+- Coder/supervisor: completed `dh setup`/`dh init` (CLI detection on PATH, model ranking, role suggestions, `allow_clis` filtering), `projectdetect.py`, `terminal.py`, the generic adapter, and the T11 branch hotfix.
+- Gate: PASS — host test suite; canary PASS.
+
+## Independent release audit (round 1) — REJECT
+- Independent auditor (read-only): 682 tests PASS, canary PASS.
+- 1 release blocker: **F-01** — the state dir/journal was keyed only by `project.name`, so two repositories sharing a name shared one journal and could report a false DONE.
+- 7 MEDIUM findings (F-02…F-08) plus recorded LOW findings, none blocking release.
+
+## State isolation fix (F-01, F-03, F-09)
+- **F-01**: repository identity is `sha256(realpath(repo))[:16]`; the default state dir is keyed only by that fingerprint; the `owner.json` binding is written atomically under `flock`; every command path through `_resolve_state`/`_admin_state` checks ownership before any migration/backup/approval/seeding/admin/execution; foreign state is refused fail-closed and never touched. The systemd unit names (start.sh/install.sh) append the same fingerprint suffix.
+- **F-03**: `dh status`/`--json` uses `connect_readonly` + `mutating=False`; it reports the actual schema version, never migrates, never creates a journal, and never claims ownership.
+- **F-09**: `load_harness` rejects unsafe project names (traversal/separator/absolute/control/empty) at the boundary every command passes through; `dh init --project-name` validates too.
+
+## Independent re-review (round 2) — ACCEPT
+- Independently verified with probes on throwaway repositories (checking real journal state, not just directory names):
+  - Two repositories with the same name → different state dirs; a task DONE in repo A does **not** leak into repo B.
+  - A foreign `--state-dir` is refused on status/plan/grant/stop (exit 1, "owned by"); the other repo's `journal.db` stays **byte-identical** (untouched).
+  - Equivalent paths (relative/absolute/symlink) resolve to the same dir; renaming the display name keeps progress; legacy state without `owner.json` is **never** auto-adopted.
+- **Regression (actual exit codes):**
+  - `python3 -m unittest tests.test_state_isolation` → 22 tests OK, **exit 0**.
+  - `python3 -m unittest discover -s tests` → **704 tests OK, exit 0**.
+  - `python3 -m devdeck_harness canary` → 4/4 PASS (3 tasks DONE, repair_rounds==1, grant APPLIED, 3 new commits), **exit 0**.
+- No assertion was loosened (the test changes tighten: fingerprint in unit names, gemini reviewer banned → opus, schema 1→4).
+- **Verdict: ACCEPT — DEVDECK HARNESS MVP RELEASE READY.**
+
+## Remaining limitations (not blocking the MVP release)
+- Open MEDIUM findings, fix-soon/backlog: F-02 (a symlink escaping the write scope is not blocked — the sandbox already mounts everything outside the worktree read-only), F-04 (stderr classification has no length bound), F-05 (acceptance files are not write-protected), F-06 (the reviewer runs without an OS sandbox), F-07 (a future schema version is downgraded), F-08 (the approval digest covers only `plan.toml`).
+- LOW: a name-validation gap in the wizard's `_verify_config`; start.sh prefixes NAME from the raw basename (the fingerprint still follows realpath); other LOW items in `docs/BACKLOG.md`.
+- **Owner state migration:** the old state at `~/.local/state/devdeck-harness/{demo,bootstrap}` is name-based (no `owner.json`), so after upgrading it will be treated as legacy and the tool will refuse to auto-adopt it. The owner must adopt it manually (see the release checklist) to keep the old progress.

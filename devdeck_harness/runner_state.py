@@ -24,6 +24,12 @@ _PROMPTS = {
         "Task {task} còn lỗi bảo mật hoặc hồi quy sau khi sửa. Chấp nhận hay chặn?",
         "Vẫn còn lỗi bảo mật hoặc hồi quy sau lần sửa. Nếu không trả lời, task bị chặn.",
     ),
+    "spending": (
+        "Task {task}: cấu hình reviewer chưa được phép. Cho phép leo thang reviewer nhạy cảm không?",
+        "Reviewer nhạy cảm cần model mạnh hơn. Bạn phải tự thêm "
+        "[review].allow_sensitive_escalation = true vào harness.toml; "
+        "harness không tự chuyển model.",
+    ),
 }
 _LABELS = {
     "grant": "Cho thêm 1 lần thử",
@@ -32,12 +38,17 @@ _LABELS = {
     "defer": "Để sau (BACKLOG)",
     "accept": "Chấp nhận",
     "block": "Chặn task",
+    "allow": "Đã thêm allow_sensitive_escalation = true",
 }
 # (recommendation, default) per kind; any other kind uses the first option for both.
 _RECOMMEND = {
     "grant": ("grant", "deny"),
     "gate_blocked": ("retry", "defer"),
     "pause": ("block", "block"),
+    # spending never takes its default silently (decision_deadline):
+    # with no answer the task simply stays blocked (no default applied
+    # by the runner beyond this file's declared default).
+    "spending": ("deny", "deny"),
 }
 
 

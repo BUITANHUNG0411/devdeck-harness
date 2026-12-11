@@ -2,6 +2,7 @@ import datetime
 import json
 import os
 import tempfile
+import urllib.parse
 
 SIZES = ("small", "medium", "large")
 
@@ -34,6 +35,21 @@ def _as_datetime(value):
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=datetime.timezone.utc)
     return parsed
+
+
+def model_identity(adapter):
+    """Stable routing identity for one adapter instance.
+
+    OpenCode runs many models through one CLI/adapter, so failures,
+    cooldowns and tier-up must be keyed per model, not per CLI. Every
+    other adapter has a single model/identity, so its provider name is
+    the identity (legacy behaviour, legacy provider_state rows).
+    """
+    name = getattr(adapter, "name", None)
+    model = getattr(adapter, "model", None)
+    if name == "opencode-free" and model:
+        return "opencode-free|" + model
+    return name
 
 
 def _state(journal_conn, name):
@@ -77,11 +93,13 @@ def _next_decision_id(conn, now_dt):
 def provider_of_decision(decision_id):
     """Return the provider named in a provider_disabled decision id, or None.
 
-    Such ids are "D-YYYYMMDD-NNN-<provider>"; the provider may contain hyphens.
+    Such ids are "D-YYYYMMDD-NNN-<provider>"; the provider may contain
+    hyphens. Per-model identities ("opencode-free|<model>") are URL-quoted
+    in the id so "/" and "|" never reach a file path; unquote restores.
     """
     parts = (decision_id or "").split("-", 3)
     if len(parts) == 4 and parts[3]:
-        return parts[3]
+        return urllib.parse.unquote(parts[3])
     return None
 
 
@@ -106,7 +124,12 @@ def _write_decision_file(state_dir, decision):
 
 
 def _open_decision(conn, task, provider, outcome, now_dt):
-    decision_id = _next_decision_id(conn, now_dt) + "-" + provider
+    segment = (
+        urllib.parse.quote(provider, safe="")
+        if "|" in provider or "/" in provider
+        else provider
+    )
+    decision_id = _next_decision_id(conn, now_dt) + "-" + segment
     deadline = (now_dt + datetime.timedelta(days=2)).isoformat()
     kind = "provider_disabled"
     conn.execute(
@@ -144,9 +167,15 @@ def _open_decision(conn, task, provider, outcome, now_dt):
     _write_decision_file(state_dir, decision)
 
 
-def record_outcome(conn, task, provider, outcome, now, reset_at=None):
+def record_outcome(conn, task, provider, outcome, now, reset_at=None, model=None):
     now_dt = _as_datetime(now) or datetime.datetime.now(datetime.timezone.utc)
     now_iso = now_dt.isoformat()
+    # Model-specific outcomes (OpenCode) are keyed by provider|model so
+    # one model's quota/auth/failure never disables sibling models on
+    # the same CLI. Legacy callers without a model keep the bare name.
+    state_name = provider
+    if provider == "opencode-free" and model:
+        state_name = "opencode-free|" + model
 
     if outcome in COUNTED_OUTCOMES:
         conn.execute(
@@ -158,7 +187,7 @@ def record_outcome(conn, task, provider, outcome, now, reset_at=None):
     row = conn.execute(
         "SELECT last_outcome, cooldown_until, checked_at"
         " FROM provider_state WHERE provider = ?",
-        (provider,),
+        (state_name,),
     ).fetchone()
 
     cooldown_until = None
@@ -188,14 +217,37 @@ def record_outcome(conn, task, provider, outcome, now, reset_at=None):
         " last_outcome = excluded.last_outcome,"
         " cooldown_until = excluded.cooldown_until,"
         " checked_at = excluded.checked_at",
-        (provider, outcome, cooldown_until, now_iso),
+        (state_name, outcome, cooldown_until, now_iso),
     )
 
     if outcome in DISABLED_OUTCOMES:
-        _open_decision(conn, task, provider, outcome, now_dt)
+        _open_decision(conn, task, state_name, outcome, now_dt)
 
 
 TIER_UP_FAILURES = 2
+
+
+def tier_up_identity(provider, model):
+    """Routing identity of a past attempt, for tier-up grouping.
+
+    Rows recorded before model identities existed carry an OpenCode
+    attempt with its model in attempts.model (when present) or the bare
+    provider name; map those onto the same identity their adapter uses
+    today so old counted failures still tier up correctly.
+
+    Claude coder attempts recorded the adapter-bound alias in
+    ``attempts.model`` (haiku/sonnet/opus) under every channel: the
+    legacy ``claude-haiku`` adapter (model haiku) and the
+    ``claude``-CLI channel (model sonnet/opus run through the same
+    adapter). Both spellings map to the exact ``claude-haiku|<alias>``
+    identity the runner routes on today, so failures recorded under a
+    legacy bare provider still tier the exact model up.
+    """
+    if provider == "opencode-free" and model:
+        return "opencode-free|" + model
+    if provider in ("claude-haiku", "claude") and model:
+        return "claude-haiku|" + model
+    return provider
 
 
 def _tier_up_providers(conn, task):
@@ -203,51 +255,34 @@ def _tier_up_providers(conn, task):
         return set()
     placeholders = ", ".join("?" for _ in COUNTED_OUTCOMES)
     rows = conn.execute(
-        "SELECT provider FROM attempts WHERE task = ?"
-        " AND (counted = 1 OR outcome IN (" + placeholders + "))"
-        " GROUP BY provider HAVING COUNT(*) >= ?",
-        (task,) + COUNTED_OUTCOMES + (TIER_UP_FAILURES,),
-    )
-    return {row[0] for row in rows}
+        "SELECT provider, model FROM attempts WHERE task = ?"
+        " AND (counted = 1 OR outcome IN (" + placeholders + "))",
+        (task,) + COUNTED_OUTCOMES,
+    ).fetchall()
+    counts = {}
+    for provider, model in rows:
+        identity = tier_up_identity(provider, model)
+        counts[identity] = counts.get(identity, 0) + 1
+    return {identity for identity, n in counts.items() if n >= TIER_UP_FAILURES}
 
 
 def _chain_for(size, chain_cfg):
     return (chain_cfg or {}).get(size) or DEFAULT_CHAINS.get(size, [])
 
 
-def choose_provider(
-    size, chain_cfg, adapters, journal_conn, now, task=None
-):
-    by_name = adapters if isinstance(adapters, dict) else {
-        a.name: a for a in adapters
-    }
-    chain = _chain_for(size, chain_cfg)
-    now_dt = _as_datetime(now) or datetime.datetime.now(datetime.timezone.utc)
-    skip = _tier_up_providers(journal_conn, task)
-
-    for index, name in enumerate(chain):
-        if name in skip and index < len(chain) - 1:
-            continue
-        adapter = by_name.get(name)
-        if adapter is None or not adapter.available():
-            continue
-        row = _state(journal_conn, name)
-        if row is not None:
-            cooldown_until, last_outcome = row
-            if last_outcome in ("AUTH", "STARTUP"):
-                continue
-            until = _as_datetime(cooldown_until)
-            if until is not None and until > now_dt:
-                continue
-        return adapter
-    return None
+def _adapter_list(adapters):
+    if isinstance(adapters, dict):
+        return list(adapters.values())
+    return list(adapters or ())
 
 
-def _provider_in_cooldown(conn, name, by_name, now_dt):
-    adapter = by_name.get(name)
-    if adapter is None or not adapter.available():
-        return False
-    row = _state(conn, name)
+def _by_name(adapters):
+    if isinstance(adapters, dict):
+        return adapters
+    return {a.name: a for a in adapters}
+
+
+def _in_cooldown(row, now_dt):
     if row is None:
         return False
     cooldown_until, last_outcome = row
@@ -255,6 +290,101 @@ def _provider_in_cooldown(conn, name, by_name, now_dt):
         return False
     until = _as_datetime(cooldown_until)
     return until is not None and until > now_dt
+
+
+def _row_blocked(row, now_dt):
+    if row is None:
+        return False
+    if row[1] in DISABLED_OUTCOMES:
+        return True
+    return _in_cooldown(row, now_dt)
+
+
+def choose_provider(
+    size, chain_cfg, adapters, journal_conn, now, task=None
+):
+    # Exact priority: walk the chain in order. An entry is either a
+    # provider name (legacy [chain] tables, non-OpenCode coders) or a
+    # "provider|model" routing identity / a full model id routed by the
+    # runner (see runner._coder_chain_cfg). OpenCode retries go through
+    # the single opencode-free adapter, rebound per model by the
+    # runner; chain.py only decides *which identity* fills an attempt.
+    chain = _chain_for(size, chain_cfg)
+    now_dt = _as_datetime(now) or datetime.datetime.now(datetime.timezone.utc)
+    skip = _tier_up_providers(journal_conn, task)
+    all_adapters = _adapter_list(adapters)
+    by_name = _by_name(adapters)
+
+    for index, entry in enumerate(chain):
+        identity = entry if "|" in entry else None
+        name = entry.split("|", 1)[0] if identity else entry
+        if identity is not None and identity in skip and index < len(chain) - 1:
+            continue
+        if identity is None and name in skip and index < len(chain) - 1:
+            continue
+        candidates = [a for a in all_adapters if getattr(a, "name", None) == name]
+        if identity is not None:
+            model = identity.split("|", 1)[1]
+            candidates = [
+                a for a in candidates if getattr(a, "model", None) == model
+            ]
+            if not candidates:
+                # The runner rebinds the shared opencode-free adapter per
+                # model; it is available for any model identity.
+                candidates = [
+                    a for a in all_adapters if getattr(a, "name", None) == name
+                ]
+        adapter = next((a for a in candidates if a.available()), None)
+        if adapter is None:
+            continue
+        state_name = identity or name
+        rows = [_state(journal_conn, state_name)]
+        if identity is not None:
+            # A legacy bare-provider row (written before per-model
+            # identities) still blocks every model on that CLI: a
+            # QUOTA/RATE_LIMIT cooldown is CLI-wide, and AUTH/STARTUP
+            # disables the whole CLI until the owner re-enables it.
+            rows.append(_state(journal_conn, name))
+        if any(_row_blocked(row, now_dt) for row in rows):
+            continue
+        return adapter
+    return None
+
+
+def _provider_in_cooldown(conn, name, by_name, now_dt):
+    # `name` may be a provider name, a "provider|model" identity, or a
+    # full model id whose adapters the caller supplies via by_name; the
+    # runner keeps by_name keyed by those entries (see runner._pick).
+    adapter = None
+    seen = set()
+    if isinstance(by_name, dict):
+        adapter = by_name.get(name)
+        candidates = list(by_name.values())
+    else:
+        candidates = list(by_name or ())
+    if adapter is None and "|" in name:
+        provider, model = name.split("|", 1)
+        for cand in candidates:
+            if id(cand) in seen:
+                continue
+            seen.add(id(cand))
+            if (
+                getattr(cand, "name", None) == provider
+                and getattr(cand, "model", None) == model
+            ):
+                adapter = cand
+                break
+    if adapter is None:
+        return False
+    if not adapter.available():
+        return False
+    provider = name.split("|", 1)[0] if "|" in name else name
+    # WAIT only for a live cooldown (legacy bare-provider row included);
+    # a disabled row never makes the task wait. Both checks are cooled
+    # by _in_cooldown, disabled rows excluded.
+    return _in_cooldown(_state(conn, name), now_dt) or (
+        "|" in name and _in_cooldown(_state(conn, provider), now_dt)
+    )
 
 
 WAIT = "WAIT"
@@ -362,6 +492,9 @@ def pick_next(conn, tasks_with_sizes, chain_cfg, adapters, now, state_dir):
         a.name: a for a in adapters
     }
     waiting = False
+    # WAIT/PAUSE are checked by the runner before touching adapter
+    # attributes; the second element is then None (WAIT) or a decision
+    # id string (PAUSE), never an adapter.
 
     for entry in tasks_with_sizes or ():
         task, size, status, deps = _task_entry(entry)

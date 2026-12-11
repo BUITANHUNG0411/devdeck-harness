@@ -47,10 +47,10 @@ Brief: create an install script that follows docs/OPERATIONS.md. Each model got 
 | Model (price per request) | File created | `bash -n` | Time | Error |
 | --- | --- | --- | --- | --- |
 | nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free | no | — | 70 s | daily quota used up (resets 07:00 on 11/12, Vietnam time) |
-| recursive/flint-v1.1:free (7đ) | no | — | 73 s | daily quota used up (resets 07:00 on 11/12) |
-| meta/muse-ember-1.1:free (7đ) | **yes** (29 lines) | **OK** | 139 s | — |
-| liquid/lfm-3-1.7b:free (5đ) | no | — | 72 s | daily quota used up (resets 07:00 on 11/12) |
-| ag/gpt-oss-120b-medium (15đ), 2 tries | no | — | 84 s and 85 s | upstream 404 "Requested entity was not found" (listed by Beeknoee, but its upstream is broken) |
+| recursive/flint-v1.1:free (7 VND) | no | — | 73 s | daily quota used up (resets 07:00 on 11/12) |
+| meta/muse-ember-1.1:free (7 VND) | **yes** (29 lines) | **OK** | 139 s | — |
+| liquid/lfm-3-1.7b:free (5 VND) | no | — | 72 s | daily quota used up (resets 07:00 on 11/12) |
+| ag/gpt-oss-120b-medium (15 VND), 2 tries | no | — | 84 s and 85 s | upstream 404 "Requested entity was not found" (listed by Beeknoee, but its upstream is broken) |
 
 The muse-ember script is clean and does what the brief asked:
 - links `bin/dh` into `~/.local/bin`, copies the units, runs daemon-reload, then `enable --now`;

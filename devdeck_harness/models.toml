@@ -4,24 +4,32 @@
 # Coder entries must name models the runner can actually map/run today
 # (runner._coder_chain_cfg aliases): opencode/deepseek-v4.1-flash-free,
 # agy, haiku. No invented placeholders.
+# effort: levels this exact model is known to accept (absent = no verified
+# support claim; an explicit effort request is rejected, never guessed).
+# Claude aliases resolve to the newest model (docs model-config effort
+# table: opus/sonnet/haiku latest support all five); OpenCode variants
+# copied from `opencode models --verbose`. CLI help alone is not proof.
 
 [[models]]
 model = "opus"
 cli = "claude"
 rank = 1
 role_fit = { planner = true, reviewer = true, coder = false }
+effort = ["low", "medium", "high", "xhigh", "max"]
 
 [[models]]
 model = "sonnet"
 cli = "claude"
 rank = 2
 role_fit = { planner = true, reviewer = true, coder = false }
+effort = ["low", "medium", "high", "xhigh", "max"]
 
 [[models]]
 model = "haiku"
 cli = "claude"
 rank = 5
 role_fit = { planner = false, reviewer = false, coder = true }
+effort = ["low", "medium", "high", "xhigh", "max"]
 
 [[models]]
 model = "gemini-2.5-pro"
@@ -40,3 +48,4 @@ model = "opencode/deepseek-v4.1-flash-free"
 cli = "opencode"
 rank = 7
 role_fit = { planner = false, reviewer = false, coder = true }
+effort = ["low", "high", "max"]

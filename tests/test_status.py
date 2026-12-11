@@ -45,6 +45,11 @@ class StatusTests(unittest.TestCase):
         )
         conn.commit()
         conn.close()
+        # Fixtures seed the journal directly; record the owner binding
+        # the explicit --state-dir now requires (no assertion changes).
+        import hashlib, json as _json, os as _os
+        _canon = _os.path.realpath(_os.getcwd())
+        (self.state / "owner.json").write_text(_json.dumps({"repo": _canon, "fingerprint": hashlib.sha256(_canon.encode()).hexdigest()[:16]}))
 
     def _invoke(self, *argv):
         out = io.StringIO()
@@ -68,7 +73,7 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         data = json.loads(first)
         self.assertEqual(set(data), TOP_LEVEL_KEYS)
-        self.assertEqual(data["schema_version"], 1)
+        self.assertEqual(data["schema_version"], 4)
 
         tasks = {task["id"]: task for task in data["tasks"]}
         self.assertEqual(list(tasks), sorted(tasks))

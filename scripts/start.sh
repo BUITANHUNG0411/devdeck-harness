@@ -24,7 +24,11 @@ R="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
 NAME_RAW="$(basename "$REPO")"
 NAME="$(printf '%s' "$NAME_RAW" | tr -cd 'A-Za-z0-9_-')"
 [[ -n "$NAME" ]] || NAME="project"
-UNIT="dh-run-$NAME"
+# Repo fingerprint suffix (same sha256(realpath)[:16] as Python) so
+# same-named folders under different parents get distinct units.
+REPO_CANON="$(realpath "$REPO")"
+FP="$(printf '%s' "$REPO_CANON" | sha256sum | cut -c1-16)"
+UNIT="dh-run-$NAME-$FP"
 
 if [[ "${DH_DRY_RUN:-0}" != "1" ]]; then
   if systemctl --user is-active --quiet "$UNIT"; then

@@ -31,7 +31,7 @@ No pip dependencies, so nothing to install.
                  owner (Vietnamese)          DevDeck GUI (later, read + answer)
                         │  answers                    │
                         ▼                             ▼
-   ┌───────────── state dir ($XDG_STATE_HOME/devdeck-harness/<project>/) ─────────────┐
+   ┌───────────── state dir ($XDG_STATE_HOME/devdeck-harness/<repo-fingerprint>/) ─────────────┐
    │ journal.db   decisions/*.json|md|answer.json   alarms/*.json   attempts/   stop   │
    └──────▲──────────────▲───────────────────────▲─────────────────────▲─────────────┘
           │ writes        │ reads/writes          │ writes              │ reads
@@ -78,9 +78,13 @@ No pip dependencies, so nothing to install.
 
 ### 3.1 State directory
 
-`$XDG_STATE_HOME/devdeck-harness/<project>/` (default `~/.local/state/...`), outside the repo.
+`$XDG_STATE_HOME/devdeck-harness/<fingerprint>/` (default `~/.local/state/...`), outside the repo.
+`<fingerprint>` is `sha256(canonical_repo_path)[:16]` (`os.path.realpath`), so two repositories sharing `project.name` never collide, and relative/absolute/symlink spellings of one repo resolve identically. `project.name` is display-only and never keys state; renaming it keeps progress. Moving/renaming the repo directory changes its canonical path, hence its fingerprint and default state dir: the old state is left untouched and the repo starts fresh unless the owner copies it (and fixes `owner.json`) by hand — no automatic migration.
+
+Ownership: each state dir carries `owner.json` (`{"repo": <canonical>, "fingerprint": ...}`), bound on first use under a lock. An explicit `--state-dir`/`$DH_STATE_DIR` owned by another repo fails closed (nothing read or modified). A directory with existing project data but no `owner.json` is ambiguous legacy state: it is preserved untouched and refused with recovery instructions (verify ownership yourself, then point at a fresh dir or move + write `owner.json` manually). Read-only `status`/`setup` never bind legacy state.
 
 ```
+owner.json               # {repo, fingerprint} binding this dir to its repository
 journal.db                 # the only source of truth (WAL, synchronous=FULL)
 journal-backup-*.db        # written by every admin command before it changes anything
 attempts/<task>/<n>/       # brief.md, transcript.jsonl, diff.patch, gates/*.log, review.json
@@ -182,6 +186,8 @@ Request `decisions/D-20261210-001.json`:
   "evidence": ["attempts/T-012/3/gates/build.log"]
 }
 ```
+
+(The `question_vi`/`context_vi`/`label_vi` fields hold the Vietnamese owner-facing text of the example above; the field names and values are the on-disk decision-file format and are shown verbatim.)
 
 Answer `decisions/D-20261210-001.answer.json` (written atomically: temp file + rename):
 

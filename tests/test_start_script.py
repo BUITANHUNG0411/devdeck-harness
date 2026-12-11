@@ -29,6 +29,8 @@ class StartScriptTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "my-proj"
             repo.mkdir()
+            import hashlib as _hl
+            fp = _hl.sha256(str(repo.resolve()).encode()).hexdigest()[:16]
             r = _run([str(repo)])
             self.assertEqual(r.returncode, 0, r.stderr)
             out = r.stdout
@@ -38,7 +40,7 @@ class StartScriptTest(unittest.TestCase):
                 "RuntimeMaxSec=43200",
                 "systemd-inhibit",
                 "--what=sleep:idle",
-                "dh-run-my-proj",
+                f"dh-run-my-proj-{fp}",
                 " run",
             ):
                 self.assertIn(needle, out)
@@ -48,18 +50,22 @@ class StartScriptTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "app"
             repo.mkdir()
+            import hashlib as _hl
+            fp = _hl.sha256(str(repo.resolve()).encode()).hexdigest()[:16]
             r = _run([str(repo), "2"])
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("RuntimeMaxSec=7200", r.stdout)
-            self.assertIn("dh-run-app", r.stdout)
+            self.assertIn(f"dh-run-app-{fp}", r.stdout)
 
     def test_unit_name_sanitized(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "a b.c"
             repo.mkdir()
+            import hashlib as _hl
+            fp = _hl.sha256(str(repo.resolve()).encode()).hexdigest()[:16]
             r = _run([str(repo)])
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("dh-run-abc", r.stdout)
+            self.assertIn(f"dh-run-abc-{fp}", r.stdout)
 
     def test_missing_repo_exits_64(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -107,7 +113,7 @@ class StartScriptTest(unittest.TestCase):
     def test_operations_doc(self):
         self.assertTrue(DOC.is_file())
         text = DOC.read_text(encoding="utf-8")
-        self.assertIn("## Hướng dẫn cho chủ dự án (tiếng Việt)", text)
+        self.assertIn("## Guide for the project owner", text)
         self.assertIn("start.sh", text)
 
 

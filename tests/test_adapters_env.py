@@ -62,6 +62,18 @@ class OpenCodeModelTests(unittest.TestCase):
         adapter = registry()["opencode-free"]
         self.assertEqual(adapter.model, "opencode/deepseek-v4.1-flash-free")
 
+    def test_custom_model_is_routed_to_opencode_argv(self):
+        from devdeck_harness.adapters import OpenCodeFreeAdapter
+
+        adapter = OpenCodeFreeAdapter(model="beeknoee/meta/muse-ember-1.1:free")
+        command = adapter.command("brief")
+        self.assertIn("beeknoee/meta/muse-ember-1.1:free", command)
+        self.assertEqual(command[command.index("-m") + 1], "beeknoee/meta/muse-ember-1.1:free")
+
+    def test_deepseek_default_command_unchanged(self):
+        command = registry()["opencode-free"].command("brief")
+        self.assertEqual(command[command.index("-m") + 1], "opencode/deepseek-v4.1-flash-free")
+
 
 if __name__ == "__main__":
     unittest.main()

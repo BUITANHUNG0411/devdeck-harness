@@ -12,12 +12,22 @@ def _detect(*names):
 
 
 def _run_setup(repo, tmp, *extra):
+    # Discovery is mocked to the shipped catalog's OpenCode model so the
+    # suggested coder_order matches the pre-discovery expectations; tests
+    # that exercise discovery itself patch it explicitly.
     out = io.StringIO()
     with mock.patch.object(cli_module, "detect_clis", return_value=_detect("claude", "opencode", "codex")):
-        with mock.patch("sys.stdout", out):
-            code = cli_module.main(
-                ["--repo", str(repo), "--state-dir", str(repo), "setup", *extra]
-            )
+        with mock.patch.object(
+            cli_module,
+            "discover_models",
+            return_value=[
+                {"cli": "opencode", "model": "opencode/deepseek-v4.1-flash-free"}
+            ],
+        ):
+            with mock.patch("sys.stdout", out):
+                code = cli_module.main(
+                    ["--repo", str(repo), "--state-dir", str(repo), "setup", *extra]
+                )
     return code, out.getvalue()
 
 
@@ -43,6 +53,31 @@ class SetupCliTest(unittest.TestCase):
             self.assertNotIn("/fake/bin", out)
             self.assertNotIn("shh", out)
 
+    def test_preview_shows_preserved_effort(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            harness_dir = repo / "harness"
+            harness_dir.mkdir(parents=True)
+            original = (
+                '[project]\nname = "x"\n\n'
+                '[roles]\nreviewer = "sonnet"\n\n'
+                '[effort]\nreviewer = "xhigh"\n\n'
+                "[coder_chain]\n"
+                'coder_order = ["haiku"]\n'
+                'models = { "haiku" = "low" }\n'
+            )
+            (harness_dir / "harness.toml").write_text(original)
+            code, out = _run_setup(repo, tmp)
+            self.assertEqual(code, 0)
+            # preview must show exactly what --yes would preserve
+            self.assertIn("[effort]", out)
+            self.assertIn('reviewer = "xhigh"', out)
+            self.assertIn('models = {', out)
+            self.assertIn('"haiku" = "low"', out)
+            self.assertEqual((harness_dir / "harness.toml").read_text(), original)
+
     def test_yes_writes_and_preserves_existing_keys(self):
         import tempfile
 
@@ -61,12 +96,12 @@ class SetupCliTest(unittest.TestCase):
             self.assertEqual(data["project"]["name"], "x")
             self.assertEqual(data["project"]["keep"], 42)
             self.assertNotIn("still_keep", data.get("project", {}))
-            self.assertEqual(data["roles"]["planner"], "opus")
+            # user-selected planner survives a rerun; missing roles are filled
+            self.assertEqual(data["roles"]["planner"], "old")
             self.assertEqual(data["roles"]["reviewer"], "opus")
             self.assertEqual(data["roles"]["supervisor"], "opus")
             self.assertEqual(len(data["coder_chain"]["coder_order"]), 2)
             self.assertEqual(data["coder_chain"]["coder_order"][0], "opencode/deepseek-v4.1-flash-free")
-            self.assertNotIn("old", (harness_dir / "harness.toml").read_text())
 
     def test_yes_creates_file_when_missing(self):
         import tempfile
@@ -92,7 +127,10 @@ class SetupCliTest(unittest.TestCase):
                     )
             self.assertEqual(code, 0)
             text = out.getvalue()
-            self.assertIn("(không có)", text)
+            # No recommendation at all: the role section is omitted
+            # entirely (T11 cleanup), not shown as empty lines.
+            self.assertNotIn("Gợi ý vai trò", text)
+            self.assertNotIn("Planner:", text)
             self.assertIn("[coder_chain]", text)
 
     def test_allow_clis_restricts_coder_order(self):
@@ -126,7 +164,10 @@ class SetupCliTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn("warning", out)
             self.assertIn("allow_clis", out)
-            self.assertIn("Coder order: (không có)", out)
+            # Roles exist but the coder line is empty: the section shows
+            # roles only (no misleading empty "Coder order:" line).
+            self.assertIn("Planner: opus", out)
+            self.assertNotIn("Coder order:", out)
 
     def test_yes_with_empty_coder_order_does_not_write(self):
         import tempfile
@@ -197,6 +238,11 @@ class SetupCliTest(unittest.TestCase):
                 )
             conn.commit()
             conn.close()
+            # Explicit --state-dir == repo in _run_setup: bind owner.
+            import hashlib as _hashlib, json as _json
+
+            _canon = str(repo.resolve())
+            (repo / "owner.json").write_text(_json.dumps({"repo": _canon, "fingerprint": _hashlib.sha256(_canon.encode()).hexdigest()[:16]}))
             code, out = _run_setup(repo, tmp)
             self.assertEqual(code, 0)
             # opus (rank 1 + 3 net fails = 4) sinks below sonnet (rank 2)
@@ -204,7 +250,9 @@ class SetupCliTest(unittest.TestCase):
             self.assertIn("Reviewer: sonnet", out)
             self.assertIn("Supervisor: sonnet", out)
 
-    def test_timeout_only_attempts_demote(self):
+    def test_timeout_only_attempts_do_not_demote(self):
+        # Requirement 9: TIMEOUT (and other provider/environment outcomes)
+        # are not implementation failures and must not change ranking.
         import tempfile
 
         from devdeck_harness import journal as journal_module
@@ -228,14 +276,231 @@ class SetupCliTest(unittest.TestCase):
                 )
             conn.commit()
             conn.close()
+            # Explicit --state-dir == repo in _run_setup: bind owner.
+            import hashlib as _hashlib, json as _json
+
+            _canon = str(repo.resolve())
+            (repo / "owner.json").write_text(_json.dumps({"repo": _canon, "fingerprint": _hashlib.sha256(_canon.encode()).hexdigest()[:16]}))
             code, out = _run_setup(repo, tmp)
             self.assertEqual(code, 0)
-            # opus (rank 1 + 3 net fails = 4) sinks below sonnet (rank 2):
-            # TIMEOUT attempts count as fail from attempts.outcome alone,
-            # with no gate_runs involved.
+            # opus stays on top: timeouts never demote coding priority.
+            self.assertIn("Planner: opus", out)
+            self.assertIn("Reviewer: opus", out)
+            self.assertIn("Supervisor: opus", out)
+
+    def test_scope_attempts_still_demote(self):
+        # Genuine scope violations remain implementation failures.
+        import tempfile
+
+        from devdeck_harness import journal as journal_module
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            (repo / "harness").mkdir()
+            (repo / "harness" / "harness.toml").write_text(
+                '[project]\nname = "x"\n'
+            )
+            conn = journal_module.connect(str(repo / "journal.db"))
+            journal_module.seed(conn, {"T-1": {"id": "T-1", "title": "one"}})
+            for n in (1, 2, 3):
+                conn.execute(
+                    "INSERT INTO attempts (task, n, role, provider, model,"
+                    " started_at, outcome, counted)"
+                    " VALUES ('T-1', ?, 'code', 'claude-haiku', 'opus',"
+                    " '2026-12-10T00:00:00Z', 'SCOPE', 1)",
+                    (n,),
+                )
+            conn.commit()
+            conn.close()
+            # Explicit --state-dir == repo in _run_setup: bind owner.
+            import hashlib as _hashlib, json as _json
+
+            _canon = str(repo.resolve())
+            (repo / "owner.json").write_text(_json.dumps({"repo": _canon, "fingerprint": _hashlib.sha256(_canon.encode()).hexdigest()[:16]}))
+            code, out = _run_setup(repo, tmp)
+            self.assertEqual(code, 0)
             self.assertIn("Planner: sonnet", out)
-            self.assertIn("Reviewer: sonnet", out)
             self.assertIn("Supervisor: sonnet", out)
+
+    def test_discovery_shows_known_and_unknown_unselected(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            out = io.StringIO()
+            with mock.patch.object(
+                cli_module, "detect_clis", return_value=_detect("claude", "opencode")
+            ):
+                with mock.patch.object(
+                    cli_module,
+                    "discover_models",
+                    return_value=[
+                        {"cli": "opencode", "model": "opencode/deepseek-v4.1-flash-free"},
+                        {"cli": "opencode", "model": "custom/owner-model:free"},
+                    ],
+                ):
+                    with mock.patch("sys.stdout", out):
+                        code = cli_module.main(
+                            ["--repo", str(repo), "--state-dir", str(repo), "setup"]
+                        )
+            self.assertEqual(code, 0)
+            text = out.getvalue()
+            self.assertIn("opencode/deepseek-v4.1-flash-free", text)
+            self.assertIn("custom/owner-model:free", text)
+            # unknown-cost model is displayed but never auto-selected
+            self.assertIn("Coder order: opencode/deepseek-v4.1-flash-free", text)
+            self.assertNotIn(
+                'coder_order = ["custom/owner-model:free"]', text
+            )
+
+    def test_discovery_failure_excludes_discoverable_catalog(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            out = io.StringIO()
+            with mock.patch.object(
+                cli_module, "detect_clis", return_value=_detect("claude", "opencode")
+            ):
+                with mock.patch.object(
+                    cli_module, "discover_models", return_value=[]
+                ):
+                    with mock.patch("sys.stdout", out):
+                        code = cli_module.main(
+                            ["--repo", str(repo), "--state-dir", str(repo), "setup"]
+                        )
+            self.assertEqual(code, 0)
+            text = out.getvalue()
+            # unverified, not invented availability
+            self.assertIn("chưa được xác minh", text)
+            self.assertNotIn("opencode/deepseek-v4.1-flash-free", text.split("Coder order:")[1].splitlines()[0])
+            # non-discoverable CLIs still rank on detection alone
+            self.assertIn("Planner: opus", text)
+
+    def test_approve_model_persists_explicit_cli(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "harness").mkdir()
+            (repo / "harness" / "harness.toml").write_text('[project]\nname = "x"\n')
+            out = io.StringIO()
+            with mock.patch.object(
+                cli_module, "detect_clis", return_value=_detect("claude", "opencode")
+            ):
+                with mock.patch.object(
+                    cli_module,
+                    "discover_models",
+                    return_value=[
+                        {"cli": "opencode", "model": "opencode/deepseek-v4.1-flash-free"},
+                        {"cli": "opencode", "model": "custom/owner-model:free"},
+                    ],
+                ):
+                    with mock.patch("sys.stdout", out):
+                        code = cli_module.main(
+                            [
+                                "--repo", str(repo), "--state-dir", str(repo),
+                                "setup", "--yes",
+                                "--approve-model", "custom/owner-model:free",
+                            ]
+                        )
+            self.assertEqual(code, 0)
+            data = tomllib.loads((repo / "harness" / "harness.toml").read_text())
+            self.assertEqual(
+                data["coder_chain"]["approved_models"],
+                [{"cli": "opencode", "model": "custom/owner-model:free"}],
+            )
+            # approved != auto-selected into coder_order
+            self.assertNotIn(
+                "custom/owner-model:free", data["coder_chain"]["coder_order"]
+            )
+
+    def test_approve_model_rejects_undiscovered(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "harness").mkdir()
+            (repo / "harness" / "harness.toml").write_text('[project]\nname = "x"\n')
+            out = io.StringIO()
+            with mock.patch.object(
+                cli_module, "detect_clis", return_value=_detect("claude", "opencode")
+            ):
+                with mock.patch.object(
+                    cli_module, "discover_models", return_value=[]
+                ):
+                    with mock.patch("sys.stdout", out):
+                        code = cli_module.main(
+                            [
+                                "--repo", str(repo), "--state-dir", str(repo),
+                                "setup", "--yes",
+                                "--approve-model", "custom/owner-model:free",
+                            ]
+                        )
+            text = out.getvalue()
+            self.assertIn("không phê duyệt", text)
+            data = tomllib.loads((repo / "harness" / "harness.toml").read_text())
+            self.assertNotIn("approved_models", data.get("coder_chain", {}))
+
+    def test_rerun_yes_preserves_manual_roles_coder_order_and_extras(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "harness").mkdir()
+            (repo / "harness" / "harness.toml").write_text(
+                '[project]\nname = "x"\n\n[roles]\n'
+                'planner = "my-planner"\nreviewer = "my-review"\n'
+                'supervisor = "my-boss"\n\n[coder_chain]\n'
+                'allow_clis = ["claude"]\n'
+                'coder_order = ["haiku", "agy"]\n\n'
+                "[[coder_chain.approved_models]]\n"
+                'cli = "opencode"\nmodel = "custom/keep-me:free"\n'
+            )
+            code, out = _run_setup(repo, tmp, "--yes")
+            self.assertEqual(code, 0)
+            data = tomllib.loads((repo / "harness" / "harness.toml").read_text())
+            self.assertEqual(data["roles"]["planner"], "my-planner")
+            self.assertEqual(data["roles"]["reviewer"], "my-review")
+            self.assertEqual(data["roles"]["supervisor"], "my-boss")
+            self.assertEqual(data["coder_chain"]["coder_order"], ["haiku", "agy"])
+            self.assertEqual(data["coder_chain"]["allow_clis"], ["claude"])
+            self.assertEqual(
+                data["coder_chain"]["approved_models"],
+                [{"cli": "opencode", "model": "custom/keep-me:free"}],
+            )
+
+    def test_partial_discovery_excludes_absent_catalog_model(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            out = io.StringIO()
+            with mock.patch.object(
+                cli_module, "detect_clis", return_value=_detect("claude", "opencode")
+            ):
+                with mock.patch.object(
+                    cli_module,
+                    "discover_models",
+                    return_value=[
+                        {"cli": "opencode", "model": "someoneelse/other:free"}
+                    ],
+                ):
+                    with mock.patch("sys.stdout", out):
+                        code = cli_module.main(
+                            ["--repo", str(repo), "--state-dir", str(repo), "setup"]
+                        )
+            self.assertEqual(code, 0)
+            text = out.getvalue()
+            # absent catalog model reported, never silently recommended
+            self.assertIn(
+                "Model trong danh mục không phát hiện qua CLI", text
+            )
+            self.assertIn("opencode/deepseek-v4.1-flash-free", text)
+            coder_line = text.split("Coder order:")[1].splitlines()[0]
+            self.assertNotIn("opencode/deepseek-v4.1-flash-free", coder_line)
+            self.assertIn("Planner: opus", text)
 
     def test_no_journal_behaves_as_before(self):
         import tempfile

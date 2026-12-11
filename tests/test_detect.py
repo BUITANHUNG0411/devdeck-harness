@@ -108,5 +108,110 @@ class DetectClisTest(unittest.TestCase):
                 self.assertIsNone(detect._logged_in("/fake/bin/aider", (), None))
 
 
+class DiscoverModelsTest(unittest.TestCase):
+    def _run_output(self, stdout, returncode=0):
+        proc = subprocess.CompletedProcess([], returncode, stdout=stdout, stderr="")
+        with mock.patch.object(detect.subprocess, "run", return_value=proc) as run:
+            got = detect.discover_models("opencode", path="/fake/bin/opencode")
+        return got, run
+
+    def test_returns_full_ids_with_explicit_cli_identity(self):
+        got, run = self._run_output(
+            "opencode/deepseek-v4.1-flash-free\nbeeknoee/meta/muse-ember-1.1:free\n"
+        )
+        self.assertEqual(
+            got,
+            [
+                {"cli": "opencode", "model": "opencode/deepseek-v4.1-flash-free"},
+                {"cli": "opencode", "model": "beeknoee/meta/muse-ember-1.1:free"},
+            ],
+        )
+        args, kwargs = run.call_args
+        self.assertEqual(args[0], ["/fake/bin/opencode", "models"])
+        self.assertEqual(kwargs["timeout"], detect.MODEL_DISCOVERY_TIMEOUT)
+        self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertTrue(kwargs["capture_output"])
+
+    def test_uses_which_when_path_omitted(self):
+        proc = subprocess.CompletedProcess([], 0, stdout="opencode/big-pickle\n", stderr="")
+        with (
+            mock.patch.object(detect.shutil, "which", return_value="/fake/bin/opencode"),
+            mock.patch.object(detect.subprocess, "run", return_value=proc) as run,
+        ):
+            got = detect.discover_models("opencode")
+        self.assertEqual(got, [{"cli": "opencode", "model": "opencode/big-pickle"}])
+        self.assertEqual(run.call_args.args[0][0], "/fake/bin/opencode")
+
+    def test_missing_cli_returns_empty_without_running(self):
+        with (
+            mock.patch.object(detect.shutil, "which", return_value=None),
+            mock.patch.object(detect.subprocess, "run") as run,
+        ):
+            self.assertEqual(detect.discover_models("opencode"), [])
+        run.assert_not_called()
+
+    def test_unsupported_cli_returns_empty_without_running(self):
+        with mock.patch.object(detect.subprocess, "run") as run:
+            self.assertEqual(detect.discover_models("claude", path="/fake/bin/claude"), [])
+            self.assertEqual(detect.discover_models("agy", path="/fake/bin/agy"), [])
+        run.assert_not_called()
+
+    def test_duplicates_removed_order_preserved(self):
+        got, _ = self._run_output("opencode/a\nopencode/b\nopencode/a\nopencode/b\nopencode/a\n")
+        self.assertEqual(
+            got,
+            [
+                {"cli": "opencode", "model": "opencode/a"},
+                {"cli": "opencode", "model": "opencode/b"},
+            ],
+        )
+
+    def test_malformed_lines_rejected(self):
+        got, _ = self._run_output(
+            "\n"
+            "   \n"
+            "noslash\n"
+            "/leading\n"
+            "trailing/\n"
+            "has space/model\n"
+            "tab\t/model\n"
+            "opencode/ok-model\n"
+            "  opencode/padded-model  \n"
+            "opencode/with:colons-and_dashes\n"
+        )
+        self.assertEqual(
+            got,
+            [
+                {"cli": "opencode", "model": "opencode/ok-model"},
+                {"cli": "opencode", "model": "opencode/padded-model"},
+                {"cli": "opencode", "model": "opencode/with:colons-and_dashes"},
+            ],
+        )
+
+    def test_nonzero_exit_returns_empty(self):
+        got, _ = self._run_output("opencode/should-not-appear\n", returncode=1)
+        self.assertEqual(got, [])
+
+    def test_timeout_returns_empty(self):
+        with mock.patch.object(
+            detect.subprocess,
+            "run",
+            side_effect=subprocess.TimeoutExpired("opencode models", detect.MODEL_DISCOVERY_TIMEOUT),
+        ):
+            self.assertEqual(
+                detect.discover_models("opencode", path="/fake/bin/opencode"), []
+            )
+
+    def test_oserror_returns_empty(self):
+        with mock.patch.object(detect.subprocess, "run", side_effect=OSError("cannot run")):
+            self.assertEqual(
+                detect.discover_models("opencode", path="/fake/bin/opencode"), []
+            )
+
+    def test_empty_output_returns_empty(self):
+        got, _ = self._run_output("")
+        self.assertEqual(got, [])
+
+
 if __name__ == "__main__":
     unittest.main()

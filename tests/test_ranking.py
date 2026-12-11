@@ -42,13 +42,19 @@ class RankModelsTest(unittest.TestCase):
     def test_no_clis_gives_empty_suggestion(self):
         self.assertEqual(
             ranking.rank_models([], models=FIXTURE_MODELS),
-            {"planner": None, "reviewer": None, "supervisor": None, "coder_order": []},
+            {"planner": None, "reviewer": None, "supervisor": None,
+             "coder_order": [], "config_only_models": []},
         )
 
     def test_logged_in_none_counts_as_available(self):
+        # T11: unknown auth is NEVER auto-recommended (detection ≠ login).
         clis = [{"name": "agy", "path": "/fake/bin/agy", "logged_in": None}]
         got = ranking.rank_models(clis, models=FIXTURE_MODELS)
-        self.assertEqual(got["coder_order"], ["agy-default"])
+        self.assertEqual(got["coder_order"], [])
+        # Explicit owner authorization re-includes it.
+        got2 = ranking.rank_models(clis, models=FIXTURE_MODELS,
+                                   authorized_clis={"agy"})
+        self.assertEqual(got2["coder_order"], ["agy-default"])
 
     def test_accepts_plain_cli_names(self):
         got = ranking.rank_models(["codex"], models=FIXTURE_MODELS)
@@ -98,6 +104,183 @@ class RankModelsTest(unittest.TestCase):
             detected("claude", "codex"), journal_stats=stats, models=FIXTURE_MODELS
         )
         self.assertEqual(got["supervisor"], "opus")
+
+    def test_impl_failures_demote_coder_never_promote(self):
+        base = ranking.rank_models(
+            detected("claude", "codex", "agy"), models=FIXTURE_MODELS
+        )["coder_order"]
+        self.assertEqual(base, ["agy-default", "haiku", "gpt-5-codex"])
+        for failures in (1, 3, 10):
+            with self.subTest(failures=failures):
+                got = ranking.rank_models(
+                    detected("claude", "codex", "agy"),
+                    journal_stats={"haiku": {"pass": 0, "fail": failures}},
+                    models=FIXTURE_MODELS,
+                )
+                self.assertGreaterEqual(
+                    got["coder_order"].index("haiku"), base.index("haiku")
+                )
+        demoted = ranking.rank_models(
+            detected("claude", "codex", "agy"),
+            journal_stats={"haiku": {"pass": 0, "fail": 10}},
+            models=FIXTURE_MODELS,
+        )
+        self.assertEqual(demoted["coder_order"][-1], "haiku")
+        self.assertLess(
+            demoted["coder_order"].index("gpt-5-codex"),
+            demoted["coder_order"].index("haiku"),
+        )
+
+    def test_impl_failures_demote_cheapest_coder_too(self):
+        got = ranking.rank_models(
+            detected("claude", "codex", "agy"),
+            journal_stats={"agy-default": {"pass": 0, "fail": 10}},
+            models=FIXTURE_MODELS,
+        )
+        self.assertEqual(got["coder_order"][0], "haiku")
+        self.assertEqual(got["coder_order"][-1], "agy-default")
+
+    def test_passes_do_not_promote_coder(self):
+        got = ranking.rank_models(
+            detected("claude", "codex", "agy"),
+            journal_stats={"haiku": {"pass": 99, "fail": 0}},
+            models=FIXTURE_MODELS,
+        )
+        self.assertEqual(got["coder_order"], ["agy-default", "haiku", "gpt-5-codex"])
+
+    def test_quota_network_provider_failures_do_not_penalize_coder(self):
+        base = ranking.rank_models(
+            detected("claude", "codex", "agy"), models=FIXTURE_MODELS
+        )
+        for bucket in (
+            "quota", "network", "provider", "auth", "rate_limit",
+            "outage", "timeout", "startup", "rate", "QUOTA", "OUTAGE",
+        ):
+            with self.subTest(bucket=bucket):
+                stats = {"haiku": {"pass": 0, "fail": 0, bucket: 10}}
+                got = ranking.rank_models(
+                    detected("claude", "codex", "agy"),
+                    journal_stats=stats,
+                    models=FIXTURE_MODELS,
+                )
+                self.assertEqual(got["coder_order"], base["coder_order"])
+                self.assertEqual(got["planner"], base["planner"])
+                self.assertEqual(got["supervisor"], base["supervisor"])
+
+    def test_quota_failures_do_not_hide_impl_demotion(self):
+        stats = {"haiku": {"pass": 0, "fail": 10, "quota": 0, "network": 0}}
+        got = ranking.rank_models(
+            detected("claude", "codex", "agy"),
+            journal_stats=stats,
+            models=FIXTURE_MODELS,
+        )
+        self.assertEqual(got["coder_order"][-1], "haiku")
+
+    def test_discovered_known_matches_catalog_unknown_exposed_unselected(self):
+        discovered = [
+            {"cli": "claude", "model": "opus"},
+            {"cli": "claude", "model": "not-a-catalog-model"},
+            {"cli": "agy", "model": "agy-default"},
+        ]
+        got = ranking.rank_models(
+            detected("claude", "agy"),
+            models=FIXTURE_MODELS,
+            discovered_models=discovered,
+        )
+        self.assertEqual(
+            got["unknown_models"],
+            [{"cli": "claude", "model": "not-a-catalog-model"}],
+        )
+        # Known discovered models selected exactly once via catalog (haiku
+        # is also a catalog coder for claude; it appears once, no dup).
+        self.assertEqual(got["planner"], "opus")
+        self.assertEqual(got["coder_order"], ["agy-default", "haiku"])
+        self.assertEqual(got["coder_order"].count("agy-default"), 1)
+        self.assertNotIn("not-a-catalog-model", got["coder_order"])
+        self.assertEqual(
+            ranking.match_discovered(
+                discovered, catalog=FIXTURE_MODELS, detected_clis=detected("claude", "agy")
+            ),
+            {
+                "known": [
+                    {**FIXTURE_MODELS[0], "discovered": True},
+                    {**FIXTURE_MODELS[4], "discovered": True},
+                ],
+                "unknown": [{"cli": "claude", "model": "not-a-catalog-model"}],
+            },
+        )
+
+    def test_discovered_unknown_carries_no_invented_metadata(self):
+        got = ranking.rank_models(
+            detected("claude"),
+            models=FIXTURE_MODELS,
+            discovered_models=[{"cli": "claude", "model": "mystery-9"}],
+        )
+        self.assertEqual(got["unknown_models"], [{"cli": "claude", "model": "mystery-9"}])
+        self.assertEqual(set(got["unknown_models"][0]), {"cli", "model"})
+        self.assertNotIn("rank", got["unknown_models"][0])
+        self.assertNotIn("role_fit", got["unknown_models"][0])
+        self.assertNotEqual(got["planner"], "mystery-9")
+        self.assertNotEqual(got["reviewer"], "mystery-9")
+        self.assertNotEqual(got["supervisor"], "mystery-9")
+        self.assertNotIn("mystery-9", got["coder_order"])
+
+    def test_discovered_for_unavailable_cli_is_ignored(self):
+        discovered = [
+            {"cli": "codex", "model": "gpt-5-codex"},
+            {"cli": "codex", "model": "mystery-codex"},
+        ]
+        got = ranking.rank_models(
+            detected("claude"), models=FIXTURE_MODELS, discovered_models=discovered
+        )
+        self.assertEqual(got["unknown_models"], [])
+        self.assertNotIn("gpt-5-codex", got["coder_order"])
+
+    def test_partial_opencode_discovery_excludes_absent_catalog_model(self):
+        models = FIXTURE_MODELS + [
+            {
+                "model": "opencode/deepseek-v4.1-flash-free",
+                "cli": "opencode",
+                "rank": 7,
+                "role_fit": {"planner": False, "reviewer": False, "coder": True},
+            },
+            {
+                "model": "opencode/other-free",
+                "cli": "opencode",
+                "rank": 8,
+                "role_fit": {"planner": False, "reviewer": False, "coder": True},
+            },
+        ]
+        got = ranking.rank_models(
+            detected("claude", "opencode"),
+            models=models,
+            discovered_models=[{"cli": "opencode", "model": "opencode/other-free"}],
+        )
+        # cheapest first: weakest (rank 8) before haiku (rank 5)
+        self.assertEqual(got["coder_order"], ["opencode/other-free", "haiku"])
+        self.assertNotIn("opencode/deepseek-v4.1-flash-free", got["coder_order"])
+        self.assertEqual(
+            got["unavailable_models"],
+            [{"cli": "opencode", "model": "opencode/deepseek-v4.1-flash-free"}],
+        )
+        self.assertEqual(got["planner"], "opus")
+
+    def test_no_discovered_models_omits_unknown_key(self):
+        got = ranking.rank_models(detected("claude"), models=FIXTURE_MODELS)
+        self.assertNotIn("unknown_models", got)
+
+    def test_match_discovered_dedupes(self):
+        matched = ranking.match_discovered(
+            [
+                {"cli": "claude", "model": "opus"},
+                {"cli": "claude", "model": "opus"},
+                {"cli": "claude", "model": "mystery"},
+                {"cli": "claude", "model": "mystery"},
+            ],
+            catalog=FIXTURE_MODELS,
+        )
+        self.assertEqual(len(matched["known"]), 1)
+        self.assertEqual(matched["unknown"], [{"cli": "claude", "model": "mystery"}])
 
 
 class LoadModelsTest(unittest.TestCase):

@@ -219,12 +219,32 @@ def _run_process(command, workdir, cap_s, name):
     )
 
 
+# Effort the installed claude binary documents for its current aliases
+# (opus/sonnet/haiku -> newest model, all five levels; see models.toml).
+# Any other exact Claude model id has no verified claim and is rejected
+# before inference instead of guessing a flag/value.
+CLAUDE_EFFORTS = frozenset(("low", "medium", "high", "xhigh", "max"))
+_CLAUDE_MODELS = frozenset(("haiku", "sonnet", "opus"))
+
+
 class _CliAdapter(Adapter):
     binary = ""
     sandbox_flags = ()
+    model = None
+    effort = None
 
     def __init__(self, which=None):
         self._which = which or shutil.which
+
+    def validate_effort(self):
+        """Raise ValueError when the configured effort is not supported
+        for this exact model + CLI. Checked before any inference; None
+        (legacy default) always passes and changes nothing. Subclasses
+        with no verified effort claim reject any configured effort."""
+        if getattr(self, "effort", None) is not None:
+            raise ValueError(
+                f"unsupported effort {self.effort!r} for adapter {self.name!r}"
+            )
 
     def available(self) -> bool:
         return self._which(self.binary) is not None
@@ -233,6 +253,7 @@ class _CliAdapter(Adapter):
         raise NotImplementedError
 
     def run(self, brief, workdir, cap_s):
+        self.validate_effort()
         argv = _sandbox_command(
             self.command(brief), workdir, cap_s, sandbox_flags=self.sandbox_flags
         )
@@ -245,15 +266,36 @@ class _CliAdapter(Adapter):
 class ClaudeHaikuAdapter(_CliAdapter):
     name = "claude-haiku"
     binary = "claude"
+    # class-level defaults; instances may be rebound by the runner to any
+    # explicitly selected supported Claude alias (haiku/sonnet/opus).
+    model = "haiku"
+    effort = None
     sandbox_flags = ("--claude-auth",)
 
+    def __init__(self, model=None, effort=None, which=None):
+        super().__init__(which=which)
+        if model is not None:
+            if model not in _CLAUDE_MODELS:
+                raise ValueError(f"unsupported Claude coder model {model!r}")
+            self.model = model
+        self.effort = effort
+
+    def validate_effort(self):
+        if self.effort is None:
+            return
+        if self.model not in _CLAUDE_MODELS or self.effort not in CLAUDE_EFFORTS:
+            raise ValueError(
+                f"unsupported effort {self.effort!r} for model {self.model!r}"
+            )
+
     def command(self, brief):
-        return [
+        self.validate_effort()
+        argv = [
             self.binary,
             "-p",
             brief,
             "--model",
-            "haiku",
+            self.model,
             "--permission-mode",
             "acceptEdits",
             "--tools",
@@ -262,18 +304,60 @@ class ClaudeHaikuAdapter(_CliAdapter):
             "--setting-sources",
             "user",
         ]
+        if self.effort:
+            argv += ["--effort", self.effort]
+        return argv
+
+
+# OpenCode effort is the model --variant. Which variants a model accepts
+# is verified per exact model id (opencode models --verbose); unknown
+# models have no verified claim and an explicit effort is rejected.
+_OPENCODE_VARIANTS = {
+    "opencode/deepseek-v4.1-flash-free": frozenset(("low", "high", "max")),
+    "opencode/muse-ember-1.1-free": frozenset(
+        ("minimal", "low", "medium", "high", "xhigh", "max")
+    ),
+    "opencode/hy4-flash-free": frozenset(("none", "high")),
+    "opencode/subq-savant-1.4-free": frozenset(("low", "high", "max")),
+    "opencode/nemotron-3.5-super-vl-free": frozenset(
+        ("none", "minimal", "low", "medium", "high", "xhigh")
+    ),
+    "opencode/seaglass-alpha-free": frozenset(
+        ("minimal", "low", "medium", "high", "xhigh", "max")
+    ),
+    "opencode/tidepool-alpha-free": frozenset(
+        ("minimal", "low", "medium", "high", "xhigh", "max")
+    ),
+}
 
 
 class OpenCodeFreeAdapter(_CliAdapter):
     name = "opencode-free"
     binary = "opencode"
+    effort = None
 
-    def __init__(self, model="opencode/deepseek-v4.1-flash-free", which=None):
+    def __init__(
+        self,
+        model="opencode/deepseek-v4.1-flash-free",
+        effort=None,
+        which=None,
+    ):
         super().__init__(which=which)
         self.model = model
+        self.effort = effort
+
+    def validate_effort(self):
+        if self.effort is None:
+            return
+        variants = _OPENCODE_VARIANTS.get(self.model)
+        if variants is None or self.effort not in variants:
+            raise ValueError(
+                f"unsupported effort {self.effort!r} for model {self.model!r}"
+            )
 
     def command(self, brief):
-        return [
+        self.validate_effort()
+        argv = [
             self.binary,
             "run",
             "--auto",
@@ -281,12 +365,27 @@ class OpenCodeFreeAdapter(_CliAdapter):
             self.model,
             brief,
         ]
+        if self.effort:
+            argv += ["--variant", self.effort]
+        return argv
 
 
 class AgyAdapter(_CliAdapter):
     name = "agy"
     binary = "agy"
+    effort = None
+
+    def validate_effort(self):
+        # `agy --help` lists --effort, but the runner's model "agy" encodes
+        # no verified level: reject an explicit effort before inference
+        # rather than inventing a flag/value.
+        if self.effort is not None:
+            raise ValueError(
+                f"unsupported effort {self.effort!r} for model 'agy'"
+            )
+
     def command(self, brief):
+        self.validate_effort()
         return [self.binary, "-p", brief, "--mode", "accept-edits"]
 
 

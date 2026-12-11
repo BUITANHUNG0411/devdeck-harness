@@ -23,6 +23,61 @@ _SPECS = {
 }
 
 
+MODEL_DISCOVERY_TIMEOUT = 10
+# CLI -> argv suffix whose stdout lists model IDs, one per line.
+_MODEL_COMMANDS = {
+    "opencode": ("models",),
+}
+
+def _valid_model_id(text):
+    # Non-space, must contain '/', each '/'-separated part non-empty.
+    # e.g. "opencode/deepseek-v4.1-flash-free", "beeknoee/meta/muse-ember-1.1:free".
+    return (
+        isinstance(text, str)
+        and "/" in text
+        and not any(ch.isspace() for ch in text)
+        and all(part for part in text.split("/"))
+    )
+
+
+def discover_models(cli_name, path=None, timeout=MODEL_DISCOVERY_TIMEOUT):
+    """Return [{"cli": cli_name, "model": <id>}, ...] found via the CLI.
+
+    Only CLIs in _MODEL_COMMANDS are supported; anything else returns [].
+    A missing binary, timeout, non-zero exit or malformed output yields []
+    (never raises). Full IDs are preserved from stdout; duplicates removed.
+    """
+    argv_suffix = _MODEL_COMMANDS.get(cli_name)
+    if argv_suffix is None:
+        return []
+    if path is None:
+        path = shutil.which(cli_name)
+        if path is None:
+            return []
+    try:
+        done = subprocess.run(
+            [path, *argv_suffix],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return []
+    if done.returncode != 0:
+        return []
+    seen = set()
+    discovered = []
+    for line in (done.stdout or "").splitlines():
+        model_id = line.strip()
+        if not _valid_model_id(model_id) or model_id in seen:
+            continue
+        seen.add(model_id)
+        discovered.append({"cli": cli_name, "model": model_id})
+    return discovered
+
+
 def detect_clis() -> list[dict]:
     """Return one {name, path, logged_in} dict per CLI found on PATH."""
     found = []

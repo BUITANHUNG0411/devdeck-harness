@@ -7,7 +7,7 @@ import stat
 import tempfile
 import tomllib
 
-from .adapters import _run_process
+from .adapters import CLAUDE_EFFORTS, _CLAUDE_MODELS, _run_process
 
 REVIEW_MODEL = "sonnet"
 SENSITIVE_MODEL = "opus"
@@ -297,6 +297,90 @@ def choose_reviewer_model(changed_paths, sensitive_paths):
     return REVIEW_MODEL
 
 
+def validate_review_effort(model, effort):
+    """Reject an unsupported reviewer model/effort pair before inference.
+
+    The reviewer runs only via the claude binary, whose documented
+    aliases ({haiku, sonnet, opus}) accept the five effort levels; any
+    other model carrying an explicit effort is refused instead of being
+    sent to the binary with an unverified --effort flag. No effort
+    (legacy default) is always allowed and changes nothing.
+    """
+    if effort is None:
+        return
+    if effort not in CLAUDE_EFFORTS:
+        raise ValueError(f"unsupported reviewer effort {effort!r}")
+    if model not in _CLAUDE_MODELS:
+        raise ValueError(
+            f"unsupported reviewer effort {effort!r} for model {model!r}"
+        )
+
+
+class ReviewConfigError(ValueError):
+    """A reviewer configuration that must be refused before inference.
+
+    Distinct from an ordinary review failure (status UNAVAILABLE): a
+    configuration error means the configured CLI/model/effort pair, or a
+    required sensitive-review escalation, cannot be authorised. The
+    runner pauses the task on it instead of consuming attempt budget.
+    """
+
+
+def validate_reviewer_compat(model, effort):
+    """Reject an incompatible reviewer model before inference.
+
+    The reviewer is executed by the ``claude`` binary, which accepts
+    only the documented aliases {haiku, sonnet, opus}; any other model
+    id passed to ``--model`` is unverified and must be rejected here,
+    with or without an explicit effort. ``model=None`` means the
+    legacy default (sonnet, or opus for sensitive changes) and passes;
+    an explicit effort is additionally checked against the alias set.
+    """
+    if model is not None and model not in _CLAUDE_MODELS:
+        raise ReviewConfigError(
+            f"unsupported reviewer model {model!r}: the reviewer runs via "
+            "the claude binary, which accepts only haiku, sonnet or opus"
+        )
+    validate_review_effort(model or REVIEW_MODEL, effort)
+
+
+def choose_effective_reviewer(changed_paths, sensitive_paths, model=None,
+                              allow_sensitive_escalation=False):
+    """Resolve the reviewer model that will actually run. Pure.
+
+    Returns (requested_model, effective_model, escalated). The requested
+    model is the configured [roles].reviewer (or None for legacy).
+    Sensitive paths escalate to opus ONLY when the project explicitly
+    authorised that escalation (allow_sensitive_escalation, from
+    [review].allow_sensitive_escalation); otherwise the requested model
+    is kept and ``escalated`` is False — the caller must pause rather
+    than silently switch. Without explicit authorisation there is
+    NEVER a silent fall-through to another model: a sensitive change
+    with no authorisation resolves to the requested model and the
+    caller refuses to run.
+    """
+    requested = model
+    for path in changed_paths or ():
+        for entry in sensitive_paths or ():
+            if _path_is_sensitive(path, entry):
+                if allow_sensitive_escalation and requested != SENSITIVE_MODEL:
+                    return requested, SENSITIVE_MODEL, True
+                return requested, (requested or REVIEW_MODEL), False
+    return requested, (requested or REVIEW_MODEL), False
+
+
+def needs_sensitive_escalation(changed_paths, sensitive_paths, model=None):
+    """True when a sensitive change exists and the requested model is not
+    already opus (i.e. the stronger reviewer is required)."""
+    if model == SENSITIVE_MODEL:
+        return False
+    for path in changed_paths or ():
+        for entry in sensitive_paths or ():
+            if _path_is_sensitive(path, entry):
+                return True
+    return False
+
+
 def run_review(
     worktree,
     gate_result,
@@ -306,9 +390,32 @@ def run_review(
     changed_paths=(),
     sensitive_paths=(),
     model=None,
+    effort=None,
+    allow_sensitive_escalation=False,
 ):
     if gate_result != "PASS":
         return {"status": "SKIPPED"}
+    # Refuse incompatible reviewer configurations BEFORE any inference
+    # (and before touching the worktree): the claude binary accepts only
+    # the haiku/sonnet/opus aliases, with or without an explicit effort.
+    # Sensitive-path escalation to opus is a project-level spending
+    # decision ([review].allow_sensitive_escalation in harness.toml):
+    # without that explicit authorisation a sensitive change pauses the
+    # task instead of silently switching models.
+    validate_reviewer_compat(model, effort)
+    if needs_sensitive_escalation(
+        changed_paths, sensitive_paths, model
+    ) and not allow_sensitive_escalation:
+        raise ReviewConfigError(
+            "sensitive change requires the stronger opus reviewer, but "
+            "[review].allow_sensitive_escalation is not authorised in "
+            "harness.toml; refusing to silently downgrade or switch"
+        )
+    requested, chosen, _escalated = choose_effective_reviewer(
+        changed_paths, sensitive_paths, model,
+        allow_sensitive_escalation=allow_sensitive_escalation,
+    )
+    validate_review_effort(chosen, effort)
     runner = runner or _default_runner
     worktree = os.fspath(worktree)
     tmp = tempfile.mkdtemp(prefix="devdeck-review-")
@@ -321,11 +428,6 @@ def run_review(
         _set_writable(copy, writable=False)
         # flags first, then "--", then the brief as the final element, so a brief that
         # starts with "-" can never be parsed as a CLI flag
-        chosen = choose_reviewer_model(changed_paths, sensitive_paths)
-        if model and chosen == REVIEW_MODEL:
-            # a configured [roles].reviewer wins for plain changes; sensitive
-            # paths still escalate to opus
-            chosen = model
         argv = [
             "claude",
             "-p",
@@ -344,13 +446,24 @@ def run_review(
             "user",
             "--json-schema",
             json.dumps(review_json_schema()),
-            "--",
-            brief,
         ]
+        if effort:
+            argv += ["--effort", effort]
+        argv += ["--", brief]
         exit_code, stdout, stderr = runner(argv, copy, cap_s)
         if exit_code != 0:
-            return {"status": "UNAVAILABLE", "reason": f"reviewer exit {exit_code}"}
-        return parse_review(stdout)
+            return {
+                "status": "UNAVAILABLE",
+                "reason": f"reviewer exit {exit_code}",
+                "requested_model": requested,
+                "effective_model": chosen,
+                "requested_effort": effort,
+            }
+        parsed = parse_review(stdout)
+        parsed["requested_model"] = requested
+        parsed["effective_model"] = chosen
+        parsed["requested_effort"] = effort
+        return parsed
     finally:
         if os.path.exists(copy):
             _set_writable(copy, writable=True)

@@ -4,6 +4,7 @@ Every step boundary checks the stop marker and applies owner answers. Only this
 module drives the journal through a full attempt; the helpers it uses stay pure.
 """
 
+import copy
 import datetime
 import json
 import os
@@ -18,6 +19,7 @@ from . import disk as disk_module
 from . import gates
 from . import integrate
 from .journal import seed
+from . import ranking
 from . import review as review_module
 from . import runner_state
 from . import scope
@@ -27,6 +29,25 @@ from .safegit import safe_git
 
 IDENTITY = ("-c", "user.name=devdeck-harness", "-c", "user.email=dh@localhost")
 ACCEPT_ACTIONS = ("ACCEPT", "ACCEPT_OWNER_DECISION")
+
+# Adapter/provider name -> the CLI binary that actually runs it (the
+# ``cli`` values in models.toml / [coder_chain].allow_clis).
+_PROVIDER_CLI = {
+    "opencode-free": "opencode",
+    "claude-haiku": "claude",
+    "agy": "agy",
+    "codex": "codex",
+    "ollama": "ollama",
+    "fake": "fake",
+}
+
+# Chain entry with no adapter: chain.py finds no candidate and the loop
+# pauses instead of falling back to its default chains.
+_NO_CODER = "__no_allowed_coder__"
+
+# [coder_chain].allow_clis present but unusable (unreadable/invalid):
+# fail closed (PAUSE) instead of silently dropping the restriction.
+_INVALID_ALLOW = object()
 
 
 def _utc_now():
@@ -205,6 +226,11 @@ class Runner:
                 self._set_status(task, "DEFERRED", decision_id)
             elif (kind, choice) == ("provider_disabled", "allow"):
                 self._enable_providers(task, decision_id)
+            elif kind == "spending" and choice == "allow":
+                # Owner says they authorised the escalation in
+                # harness.toml; resume the task for a fresh attempt.
+                # The next review re-reads config and re-validates.
+                self._set_status(task, "TODO", decision_id)
             self.conn.execute(
                 "UPDATE decisions SET status = 'APPLIED' WHERE id = ?", (decision_id,)
             )
@@ -281,13 +307,46 @@ class Runner:
         ).fetchone()[0]
         return open_count == 0
 
-    def _coder_chain_cfg(self):
-        # [coder_chain].coder_order (written by `dh setup`) names models from
-        # models.toml; map them to the adapter/provider names chain.py picks by.
-        # Absent key (hand-built harness dicts, canary) -> the [chain] tables.
-        order = self.harness.get("coder_order")
-        if not order:
-            return self.harness["chain"]
+    def _model_cli_map(self):
+        """model id -> explicit ``cli`` from models.toml + approved models.
+
+        Owner-approved discovered models ([coder_chain].approved_models,
+        parsed by config.load_harness) carry their explicit CLI identity
+        in project config; they merge over the catalog metadata. An
+        unreadable/missing metadata file yields {} (no model gets a CLI
+        identity from metadata); aliases below still resolve. Invalid
+        approved_models shapes are ignored here (config.load_harness
+        already fails closed on them for real harness files).
+        """
+        try:
+            cli_by_model = {
+                e["model"]: e.get("cli")
+                for e in ranking.load_models()
+                if e.get("cli")
+            }
+        except Exception:
+            cli_by_model = {}
+        raw = self.harness.get("approved_models") or ()
+        if isinstance(raw, (list, tuple)):
+            for entry in raw:
+                if isinstance(entry, dict) and entry.get("model") and entry.get("cli"):
+                    cli_by_model[entry["model"]] = entry["cli"]
+        return cli_by_model
+
+    def _coder_entries(self):
+        """coder_order entries translated to routing identities, in order.
+
+        Each entry is ("opencode-free|<full model id>", opencode adapter)
+        for an OpenCode model or (provider name, provider) otherwise.
+        CLI identity comes only from explicit models.toml metadata
+        (``cli`` field) plus the legacy provider aliases below; a model
+        with no metadata entry and no alias is dropped, never routed by
+        a "/" in its id to a different CLI. In particular a model whose
+        metadata names another CLI (e.g. claude/codex) is never sent
+        through the opencode-free adapter.
+        """
+        order = self.harness.get("coder_order") or []
+        cli_by_model = self._model_cli_map()
         aliases = {
             "haiku": "claude-haiku",
             # models.toml names the Claude coder "claude"; run it via the
@@ -296,10 +355,185 @@ class Runner:
             # legacy alias: harness.toml files written before models.toml
             # used the real name "agy".
             "agy-default": "agy",
-            "opencode/deepseek-v4.1-flash-free": "opencode-free",
+            # legacy harness name for the AGY adapter itself
+            "agy": "agy",
+            # Direct provider names (legacy [chain] / hand-built dicts,
+            # canary's "fake") pass through unchanged.
+            "opencode-free": "opencode-free",
+            "claude-haiku": "claude-haiku",
+            "codex": "codex",
+            "ollama": "ollama",
+            "fake": "fake",
         }
-        providers = [aliases.get(model, model) for model in order]
-        return {size: list(providers) for size in ("small", "medium", "large")}
+        cli_adapters = {
+            "opencode": "opencode-free",
+            "claude": "claude-haiku",
+            "agy": "agy",
+            "codex": "codex",
+            "ollama": "ollama",
+        }
+        # Explicitly selected supported Claude aliases run through the
+        # Claude coder adapter bound to that exact model below (not only
+        # haiku). Legacy aliases above keep routing unchanged.
+        claude_coder_models = {"haiku", "sonnet", "opus"}
+        entries = []
+        for model in order:
+            if model in aliases:
+                provider = aliases[model]
+                # The alias mapping must not send a model through a CLI
+                # its metadata forbids: e.g. a "haiku" entry whose
+                # metadata says cli=opencode is not a Claude model.
+                cli = cli_by_model.get(model)
+                if cli is not None and _PROVIDER_CLI.get(provider) != cli:
+                    continue
+                # Explicit Claude aliases route by EXACT identity
+                # (claude-haiku|sonnet etc.) so tier-up, cooldown and
+                # effort binding are per model, never collapsed onto
+                # the shared claude-haiku adapter identity. Legacy
+                # haiku keeps its bare-provider identity (pre-T19 rows:
+                # provider=claude-haiku, model=haiku, identity bare).
+                if model in claude_coder_models and model != "haiku":
+                    entries.append(("claude-haiku|" + model, provider))
+                    continue
+                entries.append((provider, provider))
+                continue
+            cli = cli_by_model.get(model)
+            if cli == "opencode":
+                entries.append(("opencode-free|" + model, "opencode-free"))
+            elif cli == "claude" and model in claude_coder_models:
+                entries.append(("claude-haiku|" + model, "claude-haiku"))
+            elif cli in cli_adapters:
+                # A model of another CLI: this runner has no adapter
+                # that runs that exact model, so drop the entry rather
+                # than silently rerouting it through opencode-free.
+                continue
+            else:
+                # No explicit metadata and no legacy alias: reject.
+                # Never guess a CLI from "/" in the model id.
+                continue
+        return entries
+
+    def _allow_clis(self):
+        """[coder_chain].allow_clis from the harness dict, or None.
+
+        config.load_harness parses and validates allow_clis (invalid
+        configuration raises ConfigError there and never reaches the
+        runner); hand-built harness dicts may carry the key directly.
+        The runner never rereads mutable TOML. Documented semantics:
+        absent or empty allowlist = unrestricted (ranking.rank_models).
+        A hand-built dict with a present-but-unusable value (non-list,
+        only non-strings) yields _INVALID_ALLOW so the caller fails
+        closed instead of silently dropping the owner rule.
+        """
+        saw_key = False
+        raw = None
+        for key in ("allow_clis", "allowed_coder_clis"):
+            if key in self.harness:
+                saw_key = True
+                raw = self.harness[key]
+                break
+        if raw is not None:
+            if not isinstance(raw, list):
+                return _INVALID_ALLOW
+            allow = [str(x) for x in raw if isinstance(x, str) and x]
+            if raw and not allow:
+                return _INVALID_ALLOW
+            return allow or None
+        if saw_key:
+            return None  # explicit None = absent
+        return None  # no key at all: unrestricted, as before
+
+    def _allowed_chain(self, chain_cfg):
+        """Chain config with [coder_chain].allow_clis enforced (R2).
+
+        Both the coder_order path and the legacy [chain] path go through
+        here. An identity survives only when its resolved CLI (adapter
+        name -> CLI binary, or the opencode-free|<model> prefix) is in
+         the allowlist. Absent/empty allowlist = unchanged. A chain that
+         loses every entry becomes [_NO_CODER] so chain.pick_next pauses
+         (no fallback to a disallowed CLI, no default-chain fallback).
+         An unusable allowlist (_INVALID_ALLOW) fails closed the same way.
+         """
+        allow = self._allow_clis()
+        if allow is _INVALID_ALLOW:
+            sizes = list(chain_cfg or {}) or list(chain.SIZES)
+            return {size: [_NO_CODER] for size in sizes}
+        if not allow:
+            return chain_cfg
+        allowed = set(allow)
+        filtered = {}
+        for size, identities in (chain_cfg or {}).items():
+            kept = [
+                identity
+                for identity in identities
+                if _PROVIDER_CLI.get(identity.split("|", 1)[0]) in allowed
+            ]
+            filtered[size] = kept or [_NO_CODER]
+        return filtered
+
+    def _coder_chain_cfg(self):
+        # [coder_chain].coder_order (written by `dh setup`) names models from
+        # models.toml; map them to the routing identities chain.py picks by
+        # (see _coder_entries). Absent key (hand-built harness dicts,
+        # canary) -> the [chain] tables, unchanged.
+        order = self.harness.get("coder_order")
+        if not order:
+            return self._allowed_chain(self.harness["chain"])
+        providers = [identity for identity, _provider in self._coder_entries()]
+        if not providers:
+            # Every entry was rejected (unknown model or another CLI);
+            # pause rather than fall back to the legacy [chain] tables.
+            return {size: [_NO_CODER] for size in ("small", "medium", "large")}
+        return self._allowed_chain(
+            {size: list(providers) for size in ("small", "medium", "large")}
+        )
+
+    def _model_for_identity(self, identity):
+        """Full model id for an "opencode-free|<model>" routing identity."""
+        if identity and "|" in identity:
+            return identity.split("|", 1)[1]
+        return None
+
+    def _adapter_for_model(self, task, adapter, identity=None):
+        # Rebind the picked adapter to the exact model its routing
+        # identity names. The identity comes from the chain position
+        # chain.py picked (see _coder_entries), never from "first slash
+        # entry": with coder_order [muse, deepseek] the first entry must
+        # run muse and the second deepseek. The configured effort for
+        # that exact model (one setting per coder model) travels with
+        # the copy; registry adapters are never mutated.
+        if adapter is None:
+            return adapter
+        model = self._model_for_identity(identity)
+        if model is None:
+            effort = self._effort_for_model(
+                getattr(adapter, "model", None) or identity
+            )
+            if effort is None:
+                return adapter
+            bound = copy.copy(adapter)
+            bound.effort = effort
+            return bound
+        if getattr(adapter, "name", None) not in ("opencode-free", "claude-haiku"):
+            return adapter
+        effort = self._effort_for_model(model)
+        if getattr(adapter, "model", None) == model and getattr(
+            adapter, "effort", None
+        ) == effort:
+            return adapter
+        bound = copy.copy(adapter)
+        bound.model = model
+        bound.effort = effort
+        return bound
+
+    def _effort_for_model(self, model):
+        """Configured effort for one exact coder model, or None."""
+        if not model:
+            return None
+        efforts = self.harness.get("coder_effort") or {}
+        if not isinstance(efforts, dict):
+            return None
+        return efforts.get(model)
 
     def _pick(self):
         statuses = dict(self.conn.execute("SELECT id, status FROM tasks").fetchall())
@@ -312,16 +546,55 @@ class Runner:
             }
             for tid, spec in self.plan.items()
         ]
-        picked = chain.pick_next(
+        # Present every coder_order identity to chain.py as its own
+        # adapter bound to that model: one CLI, several models, each
+        # with an independent cooldown/disable/tier-up identity.
+        # Registry adapters are never mutated (copy.copy rebound).
+        pick_adapters = dict(self.adapters)
+        identity_by_adapter = {}
+        for identity, provider in self._coder_entries():
+            base = self.adapters.get(provider)
+            if base is None:
+                continue
+            model = self._model_for_identity(identity)
+            if model is not None:
+                bound = copy.copy(base)
+                bound.model = model
+                bound.effort = self._effort_for_model(model)
+                pick_adapters[identity] = bound
+                identity_by_adapter[id(bound)] = identity
+            else:
+                # Bare-provider identities (haiku/agy/...) may still carry
+                # a per-model effort: bind a copy so the registry adapter
+                # stays untouched (legacy no-effort path is unchanged).
+                effort = self._effort_for_model(identity)
+                if effort is not None:
+                    bound = copy.copy(base)
+                    bound.effort = effort
+                    pick_adapters.setdefault(identity, bound)
+                    identity_by_adapter.setdefault(id(bound), identity)
+                else:
+                    pick_adapters.setdefault(identity, base)
+                    identity_by_adapter.setdefault(id(base), identity)
+        task, adapter = chain.pick_next(
             self.conn,
             entries,
             self._coder_chain_cfg(),
-            self.adapters,
+            pick_adapters,
             self._iso(),
             self.state_dir,
         )
         self.conn.commit()
-        return picked
+        # WAIT carries (WAIT, None); PAUSE carries (PAUSE, decision id).
+        # Neither is an adapter: return before touching adapter attrs.
+        if task == chain.WAIT:
+            return task, None
+        if task == chain.PAUSE:
+            return task, adapter
+        if adapter is None:
+            return task, adapter
+        identity = identity_by_adapter.get(id(adapter))
+        return task, self._adapter_for_model(task, adapter, identity)
 
     def _prepare(self, task, adapter):
         n = (
@@ -339,10 +612,26 @@ class Runner:
             "SELECT repair_rounds FROM tasks WHERE id = ?", (task,)
         ).fetchone()[0]
         role = "repair" if repair_rounds > 0 and last_verdict == "REPAIR" else "code"
+        # Coder metadata (schema v4) is recorded once here and never
+        # overwritten by review. A NULL coder effort means the adapter
+        # explicitly ran with no configured effort (provider default);
+        # metadata_status='recorded' distinguishes that from a pre-v4
+        # legacy row whose coder effort was lost to the review overwrite.
         cursor = self.conn.execute(
-            "INSERT INTO attempts (task, n, role, provider, started_at, pid)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (task, n, role, adapter.name, self._iso(), os.getpid()),
+            "INSERT INTO attempts (task, n, role, provider, model, started_at, pid,"
+            " coder_effort_requested, coder_model_requested, metadata_status)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'recorded')",
+            (
+                task,
+                n,
+                role,
+                adapter.name,
+                getattr(adapter, "model", None),
+                self._iso(),
+                os.getpid(),
+                getattr(adapter, "effort", None),
+                getattr(adapter, "model", None),
+            ),
         )
         self.conn.execute(
             "UPDATE tasks SET base = ? WHERE id = ?", (base, task)
@@ -354,12 +643,29 @@ class Runner:
             "task": task,
             "n": n,
             "provider": adapter.name,
+            "model": getattr(adapter, "model", None),
+            "effort": getattr(adapter, "effort", None),
             "base": base,
             "dir": worktree.parent,
             "worktree": worktree,
         }
 
     def _cycle(self, task, adapter):
+        # Reject an unsupported configured effort/model pair before any
+        # inference and before an attempt row exists: a configuration
+        # error blocks the task with a decision file instead of crashing
+        # the loop or burning attempt budget.
+        validate = getattr(adapter, "validate_effort", None)
+        if callable(validate):
+            try:
+                validate()
+            except ValueError as exc:
+                self._set_status(task, "BLOCKED", f"configuration: {exc}")
+                runner_state.open_decision(
+                    self.conn, self.state_dir, task, "pause", ["accept", "block"], self._iso()
+                )
+                self.conn.commit()
+                return "PAUSE"
         att = self._prepare(task, adapter)
         spec = self.plan[task]
         if self._checkpoint(att):
@@ -392,7 +698,11 @@ class Runner:
             return "STOPPED"
 
         if outcome != "OK":
-            chain.record_outcome(self.conn, task, adapter.name, outcome, self._now())
+            chain.record_outcome(
+                self.conn, task, adapter.name, outcome, self._now(),
+                model=getattr(adapter, "model", None)
+                if adapter.name == "opencode-free" else None,
+            )
             return self._close(
                 att, outcome, outcome in chain.COUNTED_OUTCOMES, "FAIL"
             )
@@ -413,14 +723,24 @@ class Runner:
             self._finish(att, "OK", False)
             return None
         if gate == "FAIL":
-            chain.record_outcome(self.conn, task, adapter.name, "IMPL_FAIL", self._now())
+            chain.record_outcome(
+                self.conn, task, adapter.name, "IMPL_FAIL", self._now(),
+                model=getattr(adapter, "model", None)
+                if adapter.name == "opencode-free" else None,
+            )
             return self._close(att, "IMPL_FAIL", True, "FAIL")
         if not self._tree_unchanged(att["worktree"], att["base"], spec["scope"], att["dir"]):
             return self._scope_close(att)
 
         if self._checkpoint(att):
             return "STOPPED"
-        verdict, blocking = self._review(att, diff, brief)
+        try:
+            verdict, blocking = self._review(att, diff, brief)
+        except review_module.ReviewConfigError:
+            # _review already blocked the task + opened the decision;
+            # finish the attempt uncounted and stop the loop (pause).
+            self._finish(att, "OK", False)
+            return "PAUSE"
         return self._close(att, "OK", False, "PASS", verdict, blocking)
 
     def _now(self):
@@ -458,7 +778,19 @@ class Runner:
     def _review(self, att, diff, brief):
         task = att["task"]
         changed = scope.changed_paths_from_diff(diff)
-        result = self.reviewer(att["worktree"], brief, changed)
+        try:
+            result = self.reviewer(att["worktree"], brief, changed)
+        except review_module.ReviewConfigError as exc:
+            # Incompatible reviewer configuration or unauthorised
+            # sensitive escalation: pause with a decision file, never
+            # consume attempt budget, never accept, never switch model.
+            self._set_status(task, "BLOCKED", f"reviewer configuration: {exc}")
+            runner_state.open_decision(
+                self.conn, self.state_dir, task, "spending",
+                ["allow", "deny"], self._iso(),
+            )
+            self.conn.commit()
+            raise
         if result.get("status") == "OK":
             acc = review_module.apply_acceptance(
                 result["review"], self._acceptance_items(task)
@@ -475,14 +807,26 @@ class Runner:
                 "follow_up": [],
                 "reason": result.get("reason", result.get("status")),
             }
+        # Observability (schema v4): reviewer metadata goes on the
+        # reviews row only — the attempt row's coder metadata recorded by
+        # _prepare is never touched here. Requested/selected values only;
+        # never invent observed effort or token usage.
+        requested_model = result.get("requested_model")
+        effective_model = result.get("effective_model")
+        requested_effort = result.get("requested_effort")
         self.conn.execute(
-            "INSERT INTO reviews (attempt, verdict, blocking, findings_json)"
-            " VALUES (?, ?, ?, ?)",
+            "INSERT INTO reviews (attempt, verdict, blocking, findings_json,"
+            " reviewer_model_requested, reviewer_model_effective,"
+            " reviewer_effort_requested)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 att["id"],
                 verdict,
                 len(blocking),
                 json.dumps(findings, ensure_ascii=False),
+                requested_model,
+                effective_model,
+                requested_effort,
             ),
         )
         self.conn.commit()
@@ -577,7 +921,11 @@ class Runner:
 
     def _scope_close(self, att):
         # the tree changed out of scope after the coder: same path as a coder SCOPE
-        chain.record_outcome(self.conn, att["task"], att["provider"], "SCOPE", self._now())
+        chain.record_outcome(
+            self.conn, att["task"], att["provider"], "SCOPE", self._now(),
+            model=att.get("model")
+            if att["provider"] == "opencode-free" else None,
+        )
         return self._close(att, "SCOPE", True, "FAIL")
 
     def _apply(self, att, action):

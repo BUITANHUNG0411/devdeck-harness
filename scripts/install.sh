@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Cài đặt devdeck-harness cho người dùng hiện tại (không cần quyền quản trị):
-# lệnh dh vào ~/.local/bin, đơn vị systemd watchdog vào ~/.config/systemd/user,
-# bật bộ giám sát và kiểm tra một lần. Chạy lại nhiều lần vẫn an toàn.
+# Install devdeck-harness for the current user (no admin rights needed):
+# the `dh` command into ~/.local/bin, the systemd watchdog units into
+# ~/.config/systemd/user, enable the watchdog and run one check. Safe to re-run.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
@@ -32,7 +32,11 @@ if [ ! -f "$DH_REPO/harness/harness.toml" ]; then
     exit 64
 fi
 
-NAME="$(basename "$DH_REPO" | sed 's/[^A-Za-z0-9_-]/-/g')"
+# Suffix the repo fingerprint (same sha256(realpath)[:16] as Python
+# _repo_identity) so same-basename projects under different parents do
+# not collide on the .env file / watchdog unit either.
+FP="$(printf '%s' "$DH_REPO" | sha256sum | cut -c1-16)"
+NAME="$(basename "$DH_REPO" | sed 's/[^A-Za-z0-9_-]/-/g')-$FP"
 
 echo "Ghi cấu hình cho dự án $NAME..."
 mkdir -p "$HOME/.config/devdeck-harness"
