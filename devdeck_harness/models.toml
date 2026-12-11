@@ -1,6 +1,9 @@
 # models.toml — T19 seed; update from public leaderboards with each release.
 # rank: lower is stronger. cli: the CLI binary name that runs this model.
 # role_fit.* = true when the model is a good fit for that role.
+# Coder entries must name models the runner can actually map/run today
+# (runner._coder_chain_cfg aliases): opencode/deepseek-v4.1-flash-free,
+# agy, haiku. No invented placeholders.
 
 [[models]]
 model = "opus"
@@ -21,19 +24,13 @@ rank = 5
 role_fit = { planner = false, reviewer = false, coder = true }
 
 [[models]]
-model = "gpt-5-codex"
-cli = "codex"
-rank = 3
-role_fit = { planner = true, reviewer = false, coder = true }
-
-[[models]]
 model = "gemini-2.5-pro"
 cli = "gemini"
 rank = 4
 role_fit = { planner = true, reviewer = true, coder = false }
 
 [[models]]
-model = "agy-default"
+model = "agy"
 cli = "agy"
 rank = 6
 role_fit = { planner = false, reviewer = false, coder = true }

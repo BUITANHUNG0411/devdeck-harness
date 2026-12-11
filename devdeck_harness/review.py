@@ -305,6 +305,7 @@ def run_review(
     runner=None,
     changed_paths=(),
     sensitive_paths=(),
+    model=None,
 ):
     if gate_result != "PASS":
         return {"status": "SKIPPED"}
@@ -320,11 +321,16 @@ def run_review(
         _set_writable(copy, writable=False)
         # flags first, then "--", then the brief as the final element, so a brief that
         # starts with "-" can never be parsed as a CLI flag
+        chosen = choose_reviewer_model(changed_paths, sensitive_paths)
+        if model and chosen == REVIEW_MODEL:
+            # a configured [roles].reviewer wins for plain changes; sensitive
+            # paths still escalate to opus
+            chosen = model
         argv = [
             "claude",
             "-p",
             "--model",
-            choose_reviewer_model(changed_paths, sensitive_paths),
+            chosen,
             "--output-format",
             "json",
             "--allowedTools",

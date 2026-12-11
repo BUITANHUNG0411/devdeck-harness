@@ -281,6 +281,26 @@ class Runner:
         ).fetchone()[0]
         return open_count == 0
 
+    def _coder_chain_cfg(self):
+        # [coder_chain].coder_order (written by `dh setup`) names models from
+        # models.toml; map them to the adapter/provider names chain.py picks by.
+        # Absent key (hand-built harness dicts, canary) -> the [chain] tables.
+        order = self.harness.get("coder_order")
+        if not order:
+            return self.harness["chain"]
+        aliases = {
+            "haiku": "claude-haiku",
+            # models.toml names the Claude coder "claude"; run it via the
+            # only Claude coder adapter that exists (claude-haiku).
+            "claude": "claude-haiku",
+            # legacy alias: harness.toml files written before models.toml
+            # used the real name "agy".
+            "agy-default": "agy",
+            "opencode/deepseek-v4.1-flash-free": "opencode-free",
+        }
+        providers = [aliases.get(model, model) for model in order]
+        return {size: list(providers) for size in ("small", "medium", "large")}
+
     def _pick(self):
         statuses = dict(self.conn.execute("SELECT id, status FROM tasks").fetchall())
         entries = [
@@ -295,7 +315,7 @@ class Runner:
         picked = chain.pick_next(
             self.conn,
             entries,
-            self.harness["chain"],
+            self._coder_chain_cfg(),
             self.adapters,
             self._iso(),
             self.state_dir,

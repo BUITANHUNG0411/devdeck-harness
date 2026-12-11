@@ -41,12 +41,15 @@ def _available_clis(detected_clis):
     return names
 
 
-def rank_models(detected_clis, journal_stats=None, models=None):
+def rank_models(detected_clis, journal_stats=None, models=None, allowed_coder_clis=None):
     """Return {planner, reviewer, supervisor, coder_order} for the CLIs found.
 
     planner/reviewer/supervisor = strongest available model with matching
     role_fit (supervisor = strongest overall); None when nothing fits.
     coder_order = coder-fit models cheapest first (weakest rank first).
+    When ``allowed_coder_clis`` is a non-empty list, coder_order keeps only
+    models whose ``cli`` is in it (planner/reviewer/supervisor unchanged);
+    None or empty means no restriction.
     """
     available = _available_clis(detected_clis)
     entries = [
@@ -62,9 +65,15 @@ def rank_models(detected_clis, journal_stats=None, models=None):
                 return e["model"]
         return None
 
+    allow = set(allowed_coder_clis) if allowed_coder_clis else None
     return {
         "planner": strongest("planner"),
         "reviewer": strongest("reviewer"),
         "supervisor": scored[0]["model"] if scored else None,
-        "coder_order": [e["model"] for e in reversed(scored) if (e.get("role_fit") or {}).get("coder")],
+        "coder_order": [
+            e["model"]
+            for e in reversed(scored)
+            if (e.get("role_fit") or {}).get("coder")
+            and (allow is None or e.get("cli") in allow)
+        ],
     }

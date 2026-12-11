@@ -70,6 +70,28 @@ class RankModelsTest(unittest.TestCase):
         )
         self.assertEqual(got["supervisor"], "opus")
 
+    def test_allowed_coder_clis_only_restricts_coder_order(self):
+        models = FIXTURE_MODELS + [
+            {
+                "model": "opencode/deepseek-v4.1-flash-free",
+                "cli": "opencode",
+                "rank": 7,
+                "role_fit": {"planner": False, "reviewer": False, "coder": True},
+            }
+        ]
+        got = ranking.rank_models(
+            detected("claude", "agy", "opencode"),
+            models=models,
+            allowed_coder_clis=["opencode"],
+        )
+        cli_by_model = {e["model"]: e["cli"] for e in models}
+        self.assertTrue(got["coder_order"])
+        self.assertTrue(
+            all(cli_by_model[m] == "opencode" for m in got["coder_order"])
+        )
+        self.assertEqual(got["planner"], "opus")
+        self.assertEqual(got["supervisor"], "opus")
+
     def test_unknown_and_missing_stats_are_ignored(self):
         stats = {"nope": {"pass": 0, "fail": 99}}
         got = ranking.rank_models(
@@ -110,6 +132,32 @@ class ShippedFileIntegrationTest(unittest.TestCase):
         self.assertEqual(got["supervisor"], "opus")
         self.assertEqual(got["planner"], "opus")
         self.assertEqual(got["coder_order"][0], "opencode/deepseek-v4.1-flash-free")
+
+    def test_shipped_coders_are_real_runnable_names(self):
+        # Every coder model in the shipped models.toml must be a name the
+        # runner can map to an adapter today (runner._coder_chain_cfg
+        # aliases + passthrough provider names); no invented placeholders.
+        from devdeck_harness.adapters import registry as adapter_registry
+
+        ran = ranking.rank_models(
+            detected("claude", "opencode", "agy", "codex", "gemini")
+        )
+        self.assertNotIn("gpt-5-codex", ran["coder_order"])
+        self.assertNotIn("agy-default", ran["coder_order"])
+        aliases = {
+            "haiku": "claude-haiku",
+            "claude": "claude-haiku",
+            "agy-default": "agy",
+            "opencode/deepseek-v4.1-flash-free": "opencode-free",
+        }
+        providers = set(adapter_registry())
+        for model in ran["coder_order"]:
+            provider = aliases.get(model, model)
+            self.assertIn(
+                provider,
+                providers | {"agy"},
+                f"shipped coder {model!r} maps to un-runnable {provider!r}",
+            )
 
 
 if __name__ == "__main__":

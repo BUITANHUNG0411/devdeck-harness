@@ -9,6 +9,51 @@ class ConfigError(ValueError):
     pass
 
 
+ROLE_KEYS = ("planner", "reviewer", "supervisor")
+
+# Safe defaults when [roles] is absent: the reviewer keeps its pre-existing
+# model (review.REVIEW_MODEL); planner/supervisor have no runner consumer yet,
+# so they stay None instead of inventing a model.
+DEFAULT_ROLES = {"planner": None, "reviewer": "sonnet", "supervisor": None}
+
+
+def _load_roles(data):
+    raw = data.get("roles")
+    if raw is None:
+        return dict(DEFAULT_ROLES)
+    if not isinstance(raw, dict):
+        raise ConfigError("roles: must be a table")
+    roles = dict(DEFAULT_ROLES)
+    for key, value in raw.items():
+        field = f"roles.{key}"
+        if key not in ROLE_KEYS:
+            raise ConfigError(f"{field}: unknown role")
+        if not isinstance(value, str) or not value:
+            raise ConfigError(f"{field}: must be a non-empty model name")
+        roles[key] = value
+    return roles
+
+
+def _load_coder_order(data):
+    raw = data.get("coder_chain")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ConfigError("coder_chain: must be a table")
+    if "coder_order" not in raw:
+        return None
+    value = raw["coder_order"]
+    if (
+        not isinstance(value, list)
+        or not value
+        or not all(isinstance(m, str) and m for m in value)
+    ):
+        raise ConfigError(
+            "coder_chain.coder_order: must be a non-empty list of model names"
+        )
+    return list(value)
+
+
 def _load_chain(data):
     raw = data.get("chain")
     chain = {size: list(DEFAULT_CHAINS[size]) for size in SIZES}
@@ -84,6 +129,8 @@ def load_harness(path):
         "gates": result,
         "chain": _load_chain(data),
         "disk": disk,
+        "roles": _load_roles(data),
+        "coder_order": _load_coder_order(data),
     }
 
 
@@ -195,3 +242,93 @@ def load_plan(path, harness, repo_root):
 def plan_digest(path):
     with open(path, "rb") as f:
         return hashlib.sha256(f.read()).hexdigest()
+
+
+def _toml_string(value):
+    """Render a str as a TOML basic string."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def render_roles_toml(roles, coder_chain):
+    """Render the [roles] + [coder_chain] tables for harness.toml.
+
+    ``roles`` maps planner/reviewer/supervisor to a model name or None
+    (None keys are omitted); ``coder_chain`` is a list of model names.
+    """
+    lines = ["[roles]"]
+    for key in ("planner", "reviewer", "supervisor"):
+        value = roles.get(key)
+        if value is not None:
+            lines.append(f"{key} = {_toml_string(value)}")
+    lines.append("")
+    lines.append("[coder_chain]")
+    order = ", ".join(_toml_string(m) for m in coder_chain)
+    lines.append(f"coder_order = [{order}]")
+    return "\n".join(lines) + "\n"
+
+
+def _strip_tables(text, names):
+    """Drop existing [name] sections (and their keys) from TOML text."""
+    kept, skipping = [], False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]") and not stripped.startswith("[["):
+            skipping = stripped[1:-1].strip() in names
+            if skipping:
+                continue
+        if not skipping:
+            kept.append(line)
+    return "\n".join(kept).rstrip("\n")
+
+
+def _extract_allow_clis(text):
+    """Existing [coder_chain].allow_clis line(s), or None."""
+    if not text:
+        return None
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return None
+    chain = data.get("coder_chain")
+    if not isinstance(chain, dict):
+        return None
+    allow = chain.get("allow_clis")
+    if not isinstance(allow, list) or not allow:
+        return None
+    values = [x for x in allow if isinstance(x, str) and x]
+    if not values:
+        return None
+    rendered = ", ".join(_toml_string(v) for v in values)
+    return f"allow_clis = [{rendered}]"
+
+
+def merge_roles_toml(existing_text, roles, coder_chain):
+    """Return TOML text with [roles]/[coder_chain] replaced, rest untouched.
+
+    An existing [coder_chain].allow_clis survives: only coder_order is
+    replaced; allow_clis is re-rendered into the new [coder_chain] block.
+    """
+    allow_line = _extract_allow_clis(existing_text or "")
+    base = _strip_tables(existing_text or "", ("roles", "coder_chain"))
+    block = render_roles_toml(roles, coder_chain)
+    if allow_line:
+        block = block.rstrip("\n") + "\n" + allow_line + "\n"
+    if not base:
+        return block
+    return base + "\n\n" + block
+
+
+def write_roles(path, roles, coder_chain):
+    """Merge [roles]/[coder_chain] into ``path`` atomically, keeping the rest."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            existing = f.read()
+    except FileNotFoundError:
+        existing = ""
+    merged = merge_roles_toml(existing, roles, coder_chain)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(merged, encoding="utf-8")
+    tmp.replace(path)
+    return merged

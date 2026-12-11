@@ -2,7 +2,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from devdeck_harness.config import ConfigError, load_harness, load_plan, plan_digest
+import tomllib
+
+from devdeck_harness.config import (
+    ConfigError,
+    load_harness,
+    load_plan,
+    merge_roles_toml,
+    plan_digest,
+)
 
 
 def _fmt(value):
@@ -43,6 +51,93 @@ name = "demo"
 [gates.build]
 commands = ["echo build"]
 """
+
+
+class RolesConfigTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = Path(self._tmp.name) / "harness.toml"
+
+    def _load(self, extra=""):
+        self.path.write_text(HARNESS_TOML + extra)
+        return load_harness(self.path)
+
+    def test_roles_defaults_when_absent(self):
+        harness = self._load()
+        self.assertEqual(
+            harness["roles"],
+            {"planner": None, "reviewer": "sonnet", "supervisor": None},
+        )
+
+    def test_coder_order_is_none_when_absent(self):
+        self.assertIsNone(self._load()["coder_order"])
+
+    def test_roles_and_coder_order_read(self):
+        harness = self._load(
+            """
+[roles]
+planner = "opus"
+reviewer = "gemini-2.5-pro"
+supervisor = "sonnet"
+
+[coder_chain]
+coder_order = ["haiku", "agy-default"]
+"""
+        )
+        self.assertEqual(
+            harness["roles"],
+            {
+                "planner": "opus",
+                "reviewer": "gemini-2.5-pro",
+                "supervisor": "sonnet",
+            },
+        )
+        self.assertEqual(harness["coder_order"], ["haiku", "agy-default"])
+
+    def test_partial_roles_keep_safe_defaults(self):
+        harness = self._load('[roles]\nreviewer = "opus"\n')
+        self.assertEqual(harness["roles"]["reviewer"], "opus")
+        self.assertIsNone(harness["roles"]["planner"])
+        self.assertIsNone(harness["roles"]["supervisor"])
+
+    def test_coder_chain_without_coder_order_is_none(self):
+        self.assertIsNone(self._load("[coder_chain]\nother = 1\n")["coder_order"])
+
+    def test_unknown_role_rejected(self):
+        with self.assertRaises(ConfigError) as ctx:
+            self._load('[roles]\nboss = "opus"\n')
+        self.assertIn("roles.boss", str(ctx.exception))
+
+    def test_non_string_role_rejected(self):
+        with self.assertRaises(ConfigError) as ctx:
+            self._load("[roles]\nreviewer = 3\n")
+        self.assertIn("roles.reviewer", str(ctx.exception))
+
+    def test_empty_coder_order_rejected(self):
+        with self.assertRaises(ConfigError) as ctx:
+            self._load("[coder_chain]\ncoder_order = []\n")
+        self.assertIn("coder_chain.coder_order", str(ctx.exception))
+
+    def test_roles_section_must_be_table(self):
+        # top-level key before any section header, so it is not swallowed by
+        # the preceding [gates.build] table in HARNESS_TOML
+        self.path.write_text('roles = "opus"\n\n' + HARNESS_TOML)
+        with self.assertRaises(ConfigError) as ctx:
+            load_harness(self.path)
+        self.assertIn("roles", str(ctx.exception))
+
+
+class MergeRolesAllowClisTests(unittest.TestCase):
+    def test_allow_clis_survives_merge(self):
+        existing = (
+            '[project]\nname = "x"\n\n[coder_chain]\n'
+            'allow_clis = ["opencode", "agy"]\ncoder_order = ["old"]\n'
+        )
+        merged = merge_roles_toml(existing, {"planner": "opus"}, ["haiku"])
+        data = tomllib.loads(merged)
+        self.assertEqual(data["coder_chain"]["allow_clis"], ["opencode", "agy"])
+        self.assertEqual(data["coder_chain"]["coder_order"], ["haiku"])
 
 
 class ConfigTests(unittest.TestCase):

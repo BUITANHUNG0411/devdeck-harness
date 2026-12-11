@@ -173,6 +173,52 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(alarms, [("branch_moved",)])
         self.assertEqual(git(self.repo, "rev-parse", "main"), moved["sha"])
 
+    def test_coder_order_overrides_chain_and_maps_models(self):
+        # [coder_chain].coder_order names models; the runner must map them to
+        # provider names and use that order instead of harness["chain"].
+        self.harness["coder_order"] = ["haiku", "fake"]
+        self.harness["chain"] = {
+            "small": ["fake"],
+            "medium": ["fake"],
+            "large": ["fake"],
+        }
+        run = self.make_runner(
+            FakeAdapter(edits=self.edits),
+            accept_reviewer,
+        )
+        # "haiku" -> "claude-haiku" (no adapter here) is skipped, "fake" runs;
+        # without the override the chain alone would pick "fake" too, so also
+        # check the resolved config directly.
+        self.assertEqual(
+            run._coder_chain_cfg(),
+            {
+                "small": ["claude-haiku", "fake"],
+                "medium": ["claude-haiku", "fake"],
+                "large": ["claude-haiku", "fake"],
+            },
+        )
+        self.assertEqual(run.run(), "IDLE")
+        self.assertEqual(self.task_row()[0], "DONE")
+
+    def test_coder_order_maps_realt_claude_and_agy_names(self):
+        # models.toml coder names "claude"/"agy" must resolve to adapters.
+        self.harness["coder_order"] = ["claude", "agy", "fake"]
+        run = self.make_runner(FakeAdapter(edits=self.edits), accept_reviewer)
+        self.assertEqual(
+            run._coder_chain_cfg(),
+            {
+                "small": ["claude-haiku", "agy", "fake"],
+                "medium": ["claude-haiku", "agy", "fake"],
+                "large": ["claude-haiku", "agy", "fake"],
+            },
+        )
+
+    def test_without_coder_order_uses_existing_chain(self):
+        run = self.make_runner(FakeAdapter(edits=self.edits), accept_reviewer)
+        self.assertEqual(run._coder_chain_cfg(), self.harness["chain"])
+        self.assertEqual(run.run(), "IDLE")
+        self.assertEqual(self.task_row()[0], "DONE")
+
     def test_repair_then_accept(self):
         replies = iter([REPAIR_REVIEW, ACCEPT_REVIEW])
 
