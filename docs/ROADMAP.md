@@ -1,7 +1,6 @@
 # devdeck-harness — Roadmap
 
-Status: T1–T8 approved by the owner 2026-12-10; their acceptance criteria are **frozen**: a review may block only on a listed item, a named regression or a security issue
-(DESIGN R11). Changing an item needs an owner decision.
+Status: T1–T8 complete (owner-approved 2026-12-10; frozen acceptance criteria per DESIGN R11), plus T19 (model management) and T11 (onboarding/terminal UX) implemented. Deferred items below are **not** complete — see `README.md` §Roadmap and limitations. This file is historical task text; the shipped behaviour is described in `README.md`.
 
 ## Rules for every task
 
@@ -84,7 +83,9 @@ Deps: T2, T7. Size: medium.
 - [ ] Supervisor wake is off by default; when enabled it calls a configured command at most `wake_per_day` times (test with a fake command).
 - [ ] Manual check recorded in the task report: a real run of the demo with `claude-haiku` or `opencode-free` reaches DONE for at least one task (or NOT RUN with the reason if quota is empty).
 
-## After the MVP (order to be decided; T19 first, then T11)
+## After the MVP (T19 and T11 implemented; remainder deferred)
+
+T19 (model management) and T11 (`dh init` onboarding, `dh plan approve --start`, templates) are implemented — see `README.md`. The remaining rows are backlog, in an order still to be decided. Two further deferred directions tracked in `docs/BACKLOG.md` / owner notes: Deterministic Task Context Packages, leader quota optimization, adaptive reasoning effort, token usage analytics, model performance history beyond rank demotion, additional runtime adapters/role engines, and CLI UX polish. None of these is implemented. Planned onboarding limitations (wizard errors cancelling, inconsistent Enter behaviour, possible effort-selection skip when keeping the default coder, planner/supervisor without execution consumers) are documented in `README.md`.
 
 | # | Task | Notes |
 | --- | --- | --- |

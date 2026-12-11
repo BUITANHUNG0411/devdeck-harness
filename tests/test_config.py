@@ -128,6 +128,83 @@ coder_order = ["haiku", "agy-default"]
         self.assertIn("roles", str(ctx.exception))
 
 
+class ApprovedModelsConfigTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = Path(self._tmp.name) / "harness.toml"
+
+    def _load(self, extra=""):
+        self.path.write_text(HARNESS_TOML + extra)
+        return load_harness(self.path)
+
+    def test_approved_models_parsed_with_explicit_cli(self):
+        harness = self._load(
+            """
+[coder_chain]
+coder_order = ["haiku"]
+
+[[coder_chain.approved_models]]
+cli = "opencode"
+model = "custom/owner-model:free"
+"""
+        )
+        self.assertEqual(
+            harness["approved_models"],
+            [{"cli": "opencode", "model": "custom/owner-model:free"}],
+        )
+
+    def test_approved_models_defaults_empty(self):
+        self.assertEqual(self._load()["approved_models"], [])
+
+    def test_allow_clis_parsed_by_config(self):
+        harness = self._load('[coder_chain]\nallow_clis = ["opencode", "agy"]\n')
+        self.assertEqual(harness["allow_clis"], ["opencode", "agy"])
+        self.assertIsNone(self._load()["allow_clis"])
+        self.assertIsNone(
+            self._load('[coder_chain]\nallow_clis = []\n')["allow_clis"]
+        )
+
+    def test_invalid_allow_clis_fails_closed_at_load(self):
+        for bad in (
+            '[coder_chain]\nallow_clis = "opencode"\n',
+            '[coder_chain]\nallow_clis = [1, 2]\n',
+            '[coder_chain]\nallow_clis = [""]\n',
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ConfigError) as ctx:
+                    self._load(bad)
+                self.assertIn("allow_clis", str(ctx.exception))
+
+    def test_invalid_approved_models_fails_closed_at_load(self):
+        for bad in (
+            '[coder_chain]\napproved_models = "custom/model"\n',
+            '[[coder_chain.approved_models]]\nmodel = "custom/model"\n',
+            '[[coder_chain.approved_models]]\ncli = "opencode"\n',
+            '[[coder_chain.approved_models]]\ncli = ""\nmodel = "custom/model"\n',
+            '[[coder_chain.approved_models]]\ncli = "opencode"\nmodel = ""\n',
+            '[[coder_chain.approved_models]]\ncli = "opencode"\nmodel = "custom/model"\nextra = 1\n',
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ConfigError) as ctx:
+                    self._load(bad)
+                self.assertIn("approved_models", str(ctx.exception))
+
+    def test_approved_models_deduped(self):
+        harness = self._load(
+            """
+[[coder_chain.approved_models]]
+cli = "opencode"
+model = "custom/owner-model:free"
+
+[[coder_chain.approved_models]]
+cli = "opencode"
+model = "custom/owner-model:free"
+"""
+        )
+        self.assertEqual(len(harness["approved_models"]), 1)
+
+
 class MergeRolesAllowClisTests(unittest.TestCase):
     def test_allow_clis_survives_merge(self):
         existing = (
@@ -138,6 +215,31 @@ class MergeRolesAllowClisTests(unittest.TestCase):
         data = tomllib.loads(merged)
         self.assertEqual(data["coder_chain"]["allow_clis"], ["opencode", "agy"])
         self.assertEqual(data["coder_chain"]["coder_order"], ["haiku"])
+
+    def test_approved_models_survive_and_merge(self):
+        existing = (
+            '[project]\nname = "x"\n\n[coder_chain]\n'
+            'allow_clis = ["opencode"]\ncoder_order = ["old"]\n\n'
+            '[[coder_chain.approved_models]]\ncli = "opencode"\nmodel = "custom/a:free"\n'
+        )
+        merged = merge_roles_toml(
+            existing,
+            {"planner": "opus"},
+            ["haiku"],
+            approved_models=[
+                {"cli": "opencode", "model": "custom/b:free"},
+                {"cli": "opencode", "model": "custom/a:free"},
+            ],
+        )
+        data = tomllib.loads(merged)
+        self.assertEqual(data["coder_chain"]["allow_clis"], ["opencode"])
+        self.assertEqual(
+            data["coder_chain"]["approved_models"],
+            [
+                {"cli": "opencode", "model": "custom/a:free"},
+                {"cli": "opencode", "model": "custom/b:free"},
+            ],
+        )
 
 
 class ConfigTests(unittest.TestCase):

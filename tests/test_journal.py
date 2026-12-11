@@ -32,14 +32,14 @@ class JournalTest(unittest.TestCase):
         ).fetchall()
         self.assertEqual(TABLES, {name for (name,) in rows})
 
-    def test_schema_version_is_1(self):
+    def test_schema_version_is_4(self):
         conn = connect(self.path)
         self.addCleanup(conn.close)
         value = conn.execute(
             "SELECT value FROM meta WHERE key = 'schema_version'"
         ).fetchone()
         self.assertEqual(value, (str(SCHEMA_VERSION),))
-        self.assertEqual(SCHEMA_VERSION, 1)
+        self.assertEqual(SCHEMA_VERSION, 4)
 
     def test_journal_mode_wal_and_synchronous_full(self):
         conn = connect(self.path)
@@ -63,7 +63,7 @@ class JournalTest(unittest.TestCase):
             versions = conn.execute(
                 "SELECT value FROM meta WHERE key = 'schema_version'"
             ).fetchall()
-            self.assertEqual(versions, [("1",)])
+            self.assertEqual(versions, [("4",)])
             self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone(), ("wal",))
             self.assertEqual(conn.execute("PRAGMA synchronous").fetchone(), (2,))
             conn.close()

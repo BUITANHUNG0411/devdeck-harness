@@ -42,7 +42,7 @@ class ReviewTests(unittest.TestCase):
         result = run_review(self.worktree, "PASS", "review this", 42, runner=runner)
         self.assertEqual(
             result,
-            {"status": "UNAVAILABLE", "reason": "reviewer exit 7"},
+            {"status": "UNAVAILABLE", "reason": "reviewer exit 7", "requested_model": None, "effective_model": "sonnet", "requested_effort": None},
         )
         self.assertEqual(len(seen), 1)
         argv, cwd, cap_s = seen[0]
@@ -102,7 +102,7 @@ class ReviewTests(unittest.TestCase):
                 return 1, "", ""
 
             result = run_review(self.worktree, "PASS", "brief", 5, runner=runner)
-            self.assertEqual(result, {"status": "UNAVAILABLE", "reason": "reviewer exit 1"})
+            self.assertEqual(result, {"status": "UNAVAILABLE", "reason": "reviewer exit 1", "requested_model": None, "effective_model": "sonnet", "requested_effort": None})
             self.assertFalse(seen["escape"])
             self.assertTrue(seen["inner"])
             self.assertEqual(outside.read_text(), "outside original\n")

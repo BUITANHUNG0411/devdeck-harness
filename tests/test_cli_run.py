@@ -253,7 +253,7 @@ class CliRunTest(RepoTest):
 
     def test_roles_reviewer_model_reaches_run_review(self):
         (self.repo / "harness" / "harness.toml").write_text(
-            HARNESS_TOML + '\n[roles]\nreviewer = "gemini-2.5-pro"\n'
+            HARNESS_TOML + '\n[roles]\nreviewer = "opus"\n'
         )
         self.approve_plan()
 
@@ -270,7 +270,7 @@ class CliRunTest(RepoTest):
         ) as run_review:
             reviewer("worktree", "brief", ["src/x.py"])
 
-        self.assertEqual(run_review.call_args.kwargs["model"], "gemini-2.5-pro")
+        self.assertEqual(run_review.call_args.kwargs["model"], "opus")
 
     def test_absent_roles_defaults_reviewer_to_sonnet(self):
         self.approve_plan()

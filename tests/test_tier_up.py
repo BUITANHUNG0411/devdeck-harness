@@ -95,6 +95,37 @@ class TierUpTests(unittest.TestCase):
         )
         self.assertEqual(chosen.name, "opencode-free")
 
+    def test_claude_coder_model_tiers_up_by_exact_identity(self):
+        # a sonnet coder (claude-haiku|sonnet identity) that failed twice
+        # must tier up to the next coder, like an opencode per-model one
+        self.conn.execute(
+            "INSERT INTO attempts"
+            " (task, n, role, provider, model, started_at, outcome, counted)"
+            " VALUES ('T-1', 1, 'code', 'claude-haiku', 'sonnet', ?, 'IMPL_FAIL', 1)",
+            (NOW.isoformat(),),
+        )
+        self.conn.execute(
+            "INSERT INTO attempts"
+            " (task, n, role, provider, model, started_at, outcome, counted)"
+            " VALUES ('T-1', 2, 'code', 'claude-haiku', 'sonnet', ?, 'TIMEOUT', 1)",
+            (NOW.isoformat(),),
+        )
+        self.conn.commit()
+        sonnet = _Stub("claude-haiku")
+        sonnet.model = "sonnet"
+        adapters = dict(self._adapters())
+        adapters["claude-haiku|sonnet"] = sonnet
+        chosen = choose_provider(
+            "small",
+            {"small": ["claude-haiku|sonnet", "agy"]},
+            adapters,
+            self.conn,
+            NOW,
+            task="T-1",
+        )
+        self.assertIsNotNone(chosen)
+        self.assertEqual(chosen.name, "agy")
+
     def test_last_provider_still_chosen_after_two_failures(self):
         self._attempt("T-1", "claude-haiku", "IMPL_FAIL", 1, n=1)
         self._attempt("T-1", "claude-haiku", "IMPL_FAIL", 1, n=2)

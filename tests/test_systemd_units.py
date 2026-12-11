@@ -116,14 +116,16 @@ class TestInstallSh(unittest.TestCase):
             self.assertEqual(result.returncode, 64, result.stdout + result.stderr)
 
     def test_valid_project_enables_template_timer(self):
+        import hashlib as _hl
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td) / "my.project"
             (proj / "harness").mkdir(parents=True)
             (proj / "harness" / "harness.toml").write_text("", encoding="utf-8")
             result, home, log = self.run_install(td, str(proj))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            # NAME sanitized: '.' -> '-'
-            env_file = home / ".config" / "devdeck-harness" / "my-project.env"
+            # NAME sanitized: '.' -> '-', plus repo-fingerprint suffix
+            fp = _hl.sha256(str(proj.resolve()).encode()).hexdigest()[:16]
+            env_file = home / ".config" / "devdeck-harness" / f"my-project-{fp}.env"
             self.assertTrue(env_file.exists())
             env_text = env_file.read_text(encoding="utf-8")
             self.assertIn(f"DH_REPO={proj}", env_text)
@@ -135,7 +137,7 @@ class TestInstallSh(unittest.TestCase):
             calls = log.read_text(encoding="utf-8")
             self.assertIn("--user daemon-reload", calls)
             self.assertIn(
-                "--user enable --now devdeck-harness-watchdog@my-project.timer",
+                f"--user enable --now devdeck-harness-watchdog@my-project-{fp}.timer",
                 calls,
             )
 
@@ -187,13 +189,15 @@ class TestInstallSh(unittest.TestCase):
             self.assert_rejected_before_any_env_file(td, proj, result, home)
 
     def test_dir_with_space_allowed(self):
+        import hashlib as _hl
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td) / "my proj"
             (proj / "harness").mkdir(parents=True)
             (proj / "harness" / "harness.toml").write_text("", encoding="utf-8")
             result, home, log = self.run_install(td, str(proj))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            env_file = home / ".config" / "devdeck-harness" / "my-proj.env"
+            fp = _hl.sha256(str(proj.resolve()).encode()).hexdigest()[:16]
+            env_file = home / ".config" / "devdeck-harness" / f"my-proj-{fp}.env"
             self.assertTrue(env_file.exists())
             env_text = env_file.read_text(encoding="utf-8")
             self.assertIn(f"DH_REPO={proj}", env_text)
